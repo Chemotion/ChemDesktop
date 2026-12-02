@@ -301,4 +301,13 @@ func TestCobraCLIRootAndModuleSubcommands(t *testing.T) {
 	if !strings.Contains(out.String(), "Auto-update checks disabled") {
 		t.Fatalf("unexpected update disable output: %q", out.String())
 	}
+
+	// register and unregister subcommands are wired on the Cobra root.
+	rootCmd := buildRoot()
+	for _, name := range []string{"register", "unregister"} {
+		found, _, err := rootCmd.Find([]string{name})
+		if err != nil || found == nil || found.Name() != name {
+			t.Fatalf("expected subcommand %q registered on root CLI, found=%v err=%v", name, found, err)
+		}
+	}
 }

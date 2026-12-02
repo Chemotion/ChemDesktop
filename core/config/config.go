@@ -193,6 +193,7 @@ func NewRuntimeViper() *viper.Viper {
 
 	v.SetDefault("port", "41937")
 	v.SetDefault("no-tray", false)
+	v.SetDefault("no-register", false)
 	v.SetDefault("ca-cert", "")
 	v.SetDefault("disable-update-check", false)
 

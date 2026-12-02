@@ -95,13 +95,14 @@ func NewRootCommand(cfg HostConfig, registerModules func(*Host) error) (*cobra.C
 				port = DefaultPort
 			}
 			noTray := v.GetBool("no-tray")
+			noRegister := v.GetBool("no-register")
 			caCert := strings.TrimSpace(v.GetString("ca-cert"))
 
 			if ForwardToRunningInstance(port, deepLinkURI) {
 				return nil
 			}
 
-			host.applyRuntimeOptions(noTray, caCert, port)
+			host.applyRuntimeOptions(noTray, noRegister, caCert, port)
 			if code := host.Run(cmd.Context(), deepLinkURI); code != 0 {
 				return &ExitCodeError{Code: code}
 			}
@@ -111,6 +112,7 @@ func NewRootCommand(cfg HostConfig, registerModules func(*Host) error) (*cobra.C
 
 	flags := rootCmd.Flags()
 	flags.BoolVar(&noTrayFlag, "no-tray", cfg.NoTray, "Run without system tray icon")
+	flags.Bool("no-register", cfg.NoRegister, "Do not auto-register chemotion:// URI handler on startup")
 	flags.String("ca-cert", cfg.CACertFlag, "Path to custom PEM CA certificate bundle")
 	flags.String("port", cfg.Port, "Loopback HTTP port for ChemDesktop BFF")
 	flags.BoolVarP(&showVersion, "version", "v", false, "Print ChemDesktop version and exit")
@@ -118,12 +120,15 @@ func NewRootCommand(cfg HostConfig, registerModules func(*Host) error) (*cobra.C
 	flags.BoolVar(&enableUpdate, "enable-update-check", false, "Re-enable passive update checks")
 
 	_ = v.BindPFlag("no-tray", flags.Lookup("no-tray"))
+	_ = v.BindPFlag("no-register", flags.Lookup("no-register"))
 	_ = v.BindPFlag("ca-cert", flags.Lookup("ca-cert"))
 	_ = v.BindPFlag("port", flags.Lookup("port"))
 
 	rootCmd.AddCommand(newVersionCmd(host))
 	rootCmd.AddCommand(newStatusCmd(v))
 	rootCmd.AddCommand(newUpdateCmd(host))
+	rootCmd.AddCommand(newRegisterCmd())
+	rootCmd.AddCommand(newUnregisterCmd())
 	for _, modCmd := range host.ModuleCommands() {
 		rootCmd.AddCommand(modCmd)
 	}
@@ -247,4 +252,44 @@ func newUpdateCmd(host *Host) *cobra.Command {
 	})
 
 	return updCmd
+}
+
+func newRegisterCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "register",
+		Short: "Register chemotion:// URI handler for this ChemDesktop binary",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			st, err := EnsureProtocolRegistered("", true)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if st.Action == "unsupported" {
+				_, _ = fmt.Fprintf(out, "%s %s\n", cliMutedStyle.Render("ChemDesktop:"), st.Message)
+				return nil
+			}
+			_, _ = fmt.Fprintf(out, "%s (%s): %s\n", cliOkStyle.Render("chemotion://"), st.Action, st.Message)
+			return nil
+		},
+	}
+}
+
+func newUnregisterCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "unregister",
+		Short: "Remove user-level chemotion:// URI handler registration",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			st, err := UnregisterProtocol()
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if st.Action == "unsupported" {
+				_, _ = fmt.Fprintf(out, "%s %s\n", cliMutedStyle.Render("ChemDesktop:"), st.Message)
+				return nil
+			}
+			_, _ = fmt.Fprintf(out, "%s (%s): %s\n", cliOkStyle.Render("chemotion://"), st.Action, st.Message)
+			return nil
+		},
+	}
 }

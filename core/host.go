@@ -40,6 +40,7 @@ type HostConfig struct {
 	Version    string
 	Port       string
 	NoTray     bool
+	NoRegister bool
 	CACertFlag string
 	FrontendFS fs.FS
 	AssetsFS   fs.FS
@@ -253,8 +254,9 @@ func NewHost(cfg HostConfig) *Host {
 	}
 }
 
-func (h *Host) applyRuntimeOptions(noTray bool, caCertFlag, port string) {
+func (h *Host) applyRuntimeOptions(noTray, noRegister bool, caCertFlag, port string) {
 	h.cfg.NoTray = noTray
+	h.cfg.NoRegister = noRegister
 	if strings.TrimSpace(caCertFlag) != "" {
 		h.cfg.CACertFlag = strings.TrimSpace(caCertFlag)
 	}
@@ -752,6 +754,14 @@ func (h *Host) Run(ctx context.Context, initialDeepLink string) int {
 	logCloser, logErr := InitLogging()
 	if logErr != nil {
 		fmt.Printf("Warning: failed to initialize persistent log file: %v\n", logErr)
+	}
+
+	if !h.cfg.NoRegister {
+		if regSt, regErr := EnsureProtocolRegistered("", false); regErr != nil {
+			log.Printf("protocol registration warning: %v", regErr)
+		} else if regSt.Action == "registered" || regSt.Action == "skipped_existing_other" {
+			log.Printf("protocol %s://: %s (%s)", regSt.Scheme, regSt.Action, regSt.Message)
+		}
 	}
 
 	h.setUpdateInfo(LoadCachedUpdateInfo(h.cfg.Version))
