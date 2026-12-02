@@ -63,7 +63,7 @@ Click **Default Applications** (the wrench icon in the header) or right-click a 
 
 ## Settings Portability & Updates
 
-- **Copy / Paste Settings**: Exports and imports `schemaVersion: 1` JSON containing theme, module preferences, custom file handlers, and notification polling interval — never download histories, local machine paths, or ELN tokens.
+- **Settings (gear icon, top right)**: Switch between dark and light theme. **Copy Settings** / **Paste Settings** export and import `schemaVersion: 1` JSON containing theme, module preferences, custom file handlers, and notification polling interval — never download histories, local machine paths, or ELN tokens.
 - **Passive Update Indicator**: Click the header version pill (`v0.1.0`, yellow for patch updates, red for minor/major updates) to check manually or disable auto-checks (`--disable-update-check` / `CHEMDESKTOP_DISABLE_UPDATE_CHECK=1`).
 
 ---

@@ -717,6 +717,38 @@ body.light .time-badge.time-expired {
   transform: none;
 }
 
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.settings-divider {
+  border-top: 1px solid var(--border-color);
+}
+
+.settings-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.settings-actions .btn {
+  flex: 1 1 0;
+  justify-content: center;
+}
+
+.modal-box p.settings-feedback {
+  color: var(--accent-color);
+  font-size: 13px;
+}
+
 .modal-box-wide {
   max-width: 620px;
 }

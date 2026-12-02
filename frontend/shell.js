@@ -259,8 +259,13 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     const themeBtn = document.getElementById('theme-btn');
+    const themeBtnLabel = document.getElementById('theme-btn-label');
     const exportBtn = document.getElementById('export-btn');
     const importBtn = document.getElementById('import-btn');
+    const settingsBtn = document.getElementById('settings-btn');
+    const settingsModal = document.getElementById('settings-modal');
+    const settingsFeedback = document.getElementById('settings-feedback');
+    const settingsCloseBtn = document.getElementById('settings-close-btn');
     const headerBrand = document.querySelector('.header-left');
 
     const progressBarContainer = document.getElementById('progress-bar-container');
@@ -389,6 +394,7 @@
       applyModuleAvailability(data.modules);
 
       document.body.classList.toggle('light', !data.theme);
+      if (themeBtnLabel) themeBtnLabel.textContent = data.theme ? 'Switch to Light' : 'Switch to Dark';
 
       isServerProcessing = Boolean(data.isProcessing);
 
@@ -487,6 +493,36 @@
       });
     }
 
+    function setSettingsFeedback(msg) {
+      if (!settingsFeedback) return;
+      settingsFeedback.textContent = msg || '';
+      settingsFeedback.classList.toggle('hidden', !msg);
+    }
+
+    function openSettingsModal() {
+      if (!settingsModal) return;
+      setSettingsFeedback('');
+      settingsModal.classList.remove('hidden');
+      if (exportBtn) exportBtn.focus();
+    }
+
+    function closeSettingsModal() {
+      if (!settingsModal) return;
+      setSettingsFeedback('');
+      settingsModal.classList.add('hidden');
+    }
+
+    if (settingsBtn) settingsBtn.addEventListener('click', openSettingsModal);
+    if (settingsCloseBtn) settingsCloseBtn.addEventListener('click', closeSettingsModal);
+    if (settingsModal) {
+      settingsModal.addEventListener('click', (e) => {
+        if (e.target === settingsModal) closeSettingsModal();
+      });
+      settingsModal.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeSettingsModal();
+      });
+    }
+
     if (exportBtn) {
       exportBtn.addEventListener('click', async () => {
         let jsonText = '';
@@ -495,11 +531,13 @@
           if (!r.ok) {
             const errText = (await r.text()).trim();
             setClientStatus(errText || 'Failed to export settings');
+            setSettingsFeedback(errText || 'Failed to export settings');
             return;
           }
           jsonText = JSON.stringify(await r.json(), null, 2);
         } catch {
           setClientStatus('Failed to export settings');
+          setSettingsFeedback('Failed to export settings');
           return;
         }
 
@@ -507,12 +545,14 @@
           if (navigator.clipboard && navigator.clipboard.writeText) {
             await navigator.clipboard.writeText(jsonText);
             setClientStatus('Portable settings copied to clipboard');
+            setSettingsFeedback('Settings copied to clipboard. Use Paste Settings on the other machine.');
             return;
           }
         } catch {
           // Fallback to modal below.
         }
 
+        closeSettingsModal();
         openModal({
           action: 'export-fallback',
           title: 'Copy Settings (JSON)',
@@ -536,6 +576,7 @@
           // Allow manual paste.
         }
 
+        closeSettingsModal();
         openModal({
           action: 'import-settings',
           title: 'Import Settings (JSON)',
