@@ -903,20 +903,26 @@ func (h *Host) Run(ctx context.Context, initialDeepLink string) int {
 			modActs = append(modActs, mod.TrayActions()...)
 		}
 
-		runTray(runCtx, TrayConfig{
-			AssetsFS:   h.cfg.AssetsFS,
-			ModuleActs: modActs,
-			OpenApp: func() {
-				_ = OpenBrowserURL(h.auth.DashboardURL(h.baseURL))
-			},
-			ReloadApp: func() {
-				reloadRequested.Store(true)
-				cancel()
-			},
-			ExitApp: func() {
-				cancel()
-			},
-		}, h.tray)
+		trayHostReady := waitForTrayHost(runCtx, func() {
+			log.Println("No system tray host found (org.kde.StatusNotifierWatcher is not on the session bus, as on WSL or GNOME without the AppIndicator extension). " +
+				"ChemDesktop keeps running without a tray icon and adds one if a tray host appears. Quit with Ctrl+C; set CHEMDESKTOP_NO_TRAY=1 or pass --no-tray to skip the tray.")
+		})
+		if trayHostReady {
+			runTray(runCtx, TrayConfig{
+				AssetsFS:   h.cfg.AssetsFS,
+				ModuleActs: modActs,
+				OpenApp: func() {
+					_ = OpenBrowserURL(h.auth.DashboardURL(h.baseURL))
+				},
+				ReloadApp: func() {
+					reloadRequested.Store(true)
+					cancel()
+				},
+				ExitApp: func() {
+					cancel()
+				},
+			}, h.tray)
+		}
 	}
 
 	cancel()
