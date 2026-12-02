@@ -12,7 +12,7 @@
 ---
 
 ## Key Features
-- **Modular Host Architecture**: Compile-time Go modules (`modules/locallink`, `modules/notifications`) registered on a shared `core.Host` (`127.0.0.1:41937`), toggled cleanly via open `modules.<id>.enabled` config in `config.json`.
+- **Modular Host Architecture**: Compile-time Go modules (`modules/locallink`, `modules/notifications`) registered on a shared `core.Host` (`127.0.0.1:24363`), toggled cleanly via open `modules.<id>.enabled` config in `config.json`.
 - **Cobra CLI + Viper Config + Charm.sh UI**: Clean subcommands (`version`, `status`, `update check|disable|enable`, plus module `SubcommandModule` commands), `CHEMDESKTOP_*` environment layering, and structured logs/styling.
 - **Unified `chemotion://` Deep-Link Router**: Routes `chemotion://<module>/<action>?...` to the owning module while preserving bare `chemotion://?url=...` compatibility for unmodified Chemotion ELN servers.
 - **Hardened Local BFF & Security**: Per-run `0600` `session.token` exchanged at `POST /api/core/auth/exchange` into an `HttpOnly; SameSite=Strict` cookie (`chemdesktop_session`), DNS-rebinding `Host`/`Origin` CSRF guard (`GET`/`POST`/`PUT`/`PATCH`/`DELETE` + SSE `http.Flusher`), custom institutional CA PEM support (`--ca-cert`, `CHEMDESKTOP_CA_CERT`, or `<AppDataDir>/ca.pem`), `0600` isolated notification secret storage (`secrets.json`), and JWT/`chemtoken_` log/error redaction.

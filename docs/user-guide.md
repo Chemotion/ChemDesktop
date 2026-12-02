@@ -14,7 +14,7 @@ For installation and protocol-handler setup, see the [README](../README.md). For
 Launch **ChemDesktop** (from your applications menu or by running `chemdesktop`). On start it:
 
 - adds the ChemDesktop icon to your system tray,
-- opens `http://127.0.0.1:41937` in your default web browser, and
+- opens `http://127.0.0.1:24363` in your default web browser, and
 - listens for `chemotion://` links.
 
 Closing the browser tab does **not** stop ChemDesktop; it continues monitoring files and polling paired ELN notifications in the background. Launching `chemdesktop` again brings the running dashboard back to the front.
@@ -23,7 +23,7 @@ Closing the browser tab does **not** stop ChemDesktop; it continues monitoring f
 
 | Menu item                                 | What it does                                                                           |
 | ----------------------------------------- | -------------------------------------------------------------------------------------- |
-| **Open ChemDesktop**                      | Open `http://127.0.0.1:41937` in your default browser.                                 |
+| **Open ChemDesktop**                      | Open `http://127.0.0.1:24363` in your default browser.                                 |
 | **Upload & Delete**                       | Upload all edited local files back to their origin ELN and delete local copies.        |
 | **Upload & Keep**                         | Upload all edited local files back to their origin ELN and keep local copies (_kept_). |
 | **Sync Notifications Now**                | Poll all paired ELN instances immediately for new notifications.                       |

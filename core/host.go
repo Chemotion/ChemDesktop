@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	DefaultPort       = "41937"
+	DefaultPort       = config.DefaultPort
 	maxJSONBodyBytes  = 1 << 20
 	statusAutoClear   = 10 * time.Second
 	browserLaunchNote = "http:// or https:// URL required"

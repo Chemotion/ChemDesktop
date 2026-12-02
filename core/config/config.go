@@ -23,6 +23,12 @@ const (
 	DefaultPollIntervalSec = 45
 	MinPollIntervalSec     = 15
 	MaxPollIntervalSec     = 600
+
+	// DefaultPort is the loopback HTTP port: "CHEMD" on a phone keypad (C=2, H=4, E=3, M=6, D=3),
+	// D for desktop, default and daemon. It sits below 32768 to stay clear of the OS
+	// ephemeral port ranges (Linux 32768-60999, Windows/macOS 49152-65535) and of
+	// Hyper-V/WSL/Docker port reservations on Windows, which are carved from the dynamic range.
+	DefaultPort = "24363"
 )
 
 type FileHandler struct {
@@ -191,7 +197,7 @@ func NewRuntimeViper() *viper.Viper {
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 	v.AutomaticEnv()
 
-	v.SetDefault("port", "41937")
+	v.SetDefault("port", DefaultPort)
 	v.SetDefault("no-tray", false)
 	v.SetDefault("no-register", false)
 	v.SetDefault("ca-cert", "")
