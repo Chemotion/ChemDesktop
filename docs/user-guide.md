@@ -68,6 +68,8 @@ Click **Default Applications** (the wrench icon in the header) or right-click a 
 3. When multiple notifications arrive while your computer was asleep or offline, ChemDesktop summarizes batches of 4 or more into a single desktop notification to avoid notification spam.
 4. Click any notification card in the dashboard to mark it read and open its Chemotion ELN page. If a token expires (`401`), polling pauses cleanly and **Reconnect** appears in both the dashboard and system tray.
 
+**Several ELNs and accounts.** Pair as many ELNs as you like; they are checked in parallel (up to 4 at a time), so a slow or unreachable ELN does not delay the others. To pair more than one account on the same ELN, give each an **Account** (for example your ELN login or e-mail) in the Pair dialog, or use a pairing link that includes `account=`. Pairing the same ELN and account again replaces its token; without an account, each ELN has a single pairing as before.
+
 ---
 
 ## Settings Portability & Updates
@@ -79,7 +81,7 @@ Click **Default Applications** (the wrench icon in the header) or right-click a 
 
 ## Data & File Locations
 
-- **Downloaded files**: `~/Documents/ChemDesktop/` (`~/ChemDesktop/` on Linux if `Documents` does not exist), organized by server hostname.
+- **Downloaded files**: `~/Documents/ChemDesktop/` (`~/ChemDesktop/` on Linux if `Documents` does not exist), organized by server hostname, so files from several ELNs (even with the same name) never collide and each uploads back to its own ELN.
 - **App data**:
   - Linux: `~/.config/ChemDesktop/`
   - macOS: `~/Library/Application Support/ChemDesktop/`

@@ -91,32 +91,48 @@ func (m *Module) TrayActions() []core.TrayAction {
 func (m *Module) HandleDeepLink(ctx context.Context, action string, query url.Values, _ string) error {
 	switch strings.ToLower(strings.TrimSpace(action)) {
 	case "", "pair":
-		origin := query.Get("origin")
-		token := query.Get("token")
-		name := query.Get("name")
-		_, err := m.Pair(ctx, origin, name, token, true)
+		_, err := m.Pair(ctx, PairRequest{
+			Origin:  query.Get("origin"),
+			Name:    query.Get("name"),
+			Account: query.Get("account"),
+			Token:   query.Get("token"),
+		}, true)
 		return err
 	default:
 		return fmt.Errorf("unsupported notifications action %q", action)
 	}
 }
 
+// PairRequest is what a pairing link (chemotion://notifications/pair?origin=…&token=…
+// [&name=…][&account=…]) or the manual Pair dialog supplies.
+type PairRequest struct {
+	Origin  string
+	Name    string
+	Account string // optional: the ELN user, to pair several accounts on one ELN
+	Token   string
+}
+
 // Pair stores a pairing secret in TokenStore and registers the ELN profile.
-func (m *Module) Pair(ctx context.Context, rawOrigin, rawName, token string, pollNow bool) (config.NotificationProfile, error) {
-	canonicalOrigin, hostLabel, err := NormalizeOrigin(rawOrigin)
+// Pairing the same ELN and account again (e.g. Reconnect) replaces its token.
+func (m *Module) Pair(ctx context.Context, req PairRequest, pollNow bool) (config.NotificationProfile, error) {
+	canonicalOrigin, hostLabel, err := NormalizeOrigin(req.Origin)
 	if err != nil {
 		return config.NotificationProfile{}, err
 	}
-	trimmedToken := strings.TrimSpace(token)
+	trimmedToken := strings.TrimSpace(req.Token)
 	if trimmedToken == "" {
 		return config.NotificationProfile{}, errors.New("pairing token is required")
 	}
+	account := strings.TrimSpace(req.Account)
 
-	name := strings.TrimSpace(rawName)
+	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = hostLabel
+		if account != "" {
+			name = account + " @ " + hostLabel
+		}
 	}
-	id := ProfileIDFromOrigin(canonicalOrigin)
+	id := ProfileID(canonicalOrigin, account)
 
 	if err := m.host.Tokens().Set(tokenKey(id), trimmedToken); err != nil {
 		return config.NotificationProfile{}, err
@@ -126,6 +142,7 @@ func (m *Module) Pair(ctx context.Context, rawOrigin, rawName, token string, pol
 		ID:        id,
 		Name:      name,
 		Origin:    canonicalOrigin,
+		Account:   account,
 		Status:    "connected",
 		LastError: "",
 	})
@@ -168,15 +185,29 @@ func (m *Module) Unpair(profileID string) error {
 	return nil
 }
 
-// PollAll polls all non-expired paired ELN profiles (or forced profiles).
+// maxParallelPolls caps how many ELNs are polled at the same time.
+const maxParallelPolls = 4
+
+// PollAll polls all non-expired paired ELN profiles (or forced profiles), up to
+// maxParallelPolls at a time, so a slow or hanging ELN does not hold up the others.
+// It returns once every profile's poll has finished; pollMu keeps rounds from
+// overlapping.
 func (m *Module) PollAll(ctx context.Context, force bool) {
 	m.pollMu.Lock()
 	defer m.pollMu.Unlock()
 
 	nc := config.LoadNotificationConfig()
+	slots := make(chan struct{}, maxParallelPolls)
+	var wg sync.WaitGroup
 	for _, prof := range nc.Profiles {
-		m.pollSingleProfile(ctx, prof, force)
+		slots <- struct{}{}
+		wg.Add(1)
+		go func(p config.NotificationProfile) {
+			defer func() { <-slots; wg.Done() }()
+			m.pollSingleProfile(ctx, p, force)
+		}(prof)
 	}
+	wg.Wait()
 }
 
 // PollProfileNow polls a specific paired profile immediately.
@@ -232,7 +263,7 @@ func (m *Module) openFirstExpiredReconnectURL() error {
 	case 0:
 		return nil
 	case 1:
-		return m.host.OpenBrowserURL(strings.TrimRight(expired[0].Origin, "/") + "/services/notifications/pair")
+		return m.host.OpenBrowserURL(pairPageURL(expired[0]))
 	default:
 		return m.host.OpenModuleTab("notifications")
 	}
@@ -327,15 +358,21 @@ func (m *Module) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Origin string `json:"origin"`
-		Name   string `json:"name"`
-		Token  string `json:"token"`
+		Origin  string `json:"origin"`
+		Name    string `json:"name"`
+		Account string `json:"account"`
+		Token   string `json:"token"`
 	}
 	if err := core.DecodeJSONBody(r, &body, true); err != nil {
 		http.Error(w, "Bad request", http.StatusBadRequest)
 		return
 	}
-	prof, err := m.Pair(r.Context(), body.Origin, body.Name, body.Token, false)
+	prof, err := m.Pair(r.Context(), PairRequest{
+		Origin:  body.Origin,
+		Name:    body.Name,
+		Account: body.Account,
+		Token:   body.Token,
+	}, false)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -502,7 +539,7 @@ func (m *Module) handleReconnect(w http.ResponseWriter, r *http.Request) {
 	nc := config.LoadNotificationConfig()
 	for _, p := range nc.Profiles {
 		if p.ID == body.ProfileID {
-			pairURL := strings.TrimRight(p.Origin, "/") + "/services/notifications/pair"
+			pairURL := pairPageURL(p)
 			if err := m.host.OpenBrowserURL(pairURL); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return

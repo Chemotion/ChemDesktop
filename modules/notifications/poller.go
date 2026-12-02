@@ -55,6 +55,28 @@ func ProfileIDFromOrigin(canonicalOrigin string) string {
 	return "eln_" + hex.EncodeToString(sum[:8])
 }
 
+// ProfileID identifies one paired account on an ELN. Without an account it is
+// ProfileIDFromOrigin, so profiles paired before accounts existed keep their ID,
+// token and history. Accounts compare case-insensitively.
+func ProfileID(canonicalOrigin, account string) string {
+	account = strings.ToLower(strings.TrimSpace(account))
+	if account == "" {
+		return ProfileIDFromOrigin(canonicalOrigin)
+	}
+	sum := sha256.Sum256([]byte(strings.ToLower(canonicalOrigin) + "\n" + account))
+	return "eln_" + hex.EncodeToString(sum[:8])
+}
+
+// pairPageURL is the ELN page that (re)issues a notification token. For a
+// named account it passes ?account= so the ELN can pair the same account again.
+func pairPageURL(prof config.NotificationProfile) string {
+	u := strings.TrimRight(prof.Origin, "/") + "/services/notifications/pair"
+	if acc := strings.TrimSpace(prof.Account); acc != "" {
+		u += "?account=" + url.QueryEscape(acc)
+	}
+	return u
+}
+
 func tokenKey(profileID string) string {
 	return "notifications:" + profileID
 }

@@ -44,9 +44,13 @@ type LocalLinkConfig struct {
 
 // ELNProfile represents a shared Chemotion ELN connection usable across modules.
 type ELNProfile struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Origin  string   `json:"origin"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Origin string `json:"origin"`
+	// Account optionally names the ELN user (e.g. login or e-mail), so several
+	// accounts on the same ELN can be paired side by side. Empty means "the"
+	// account for Origin, as before accounts existed.
+	Account string   `json:"account,omitempty"`
 	Modules []string `json:"modules,omitempty"`
 }
 
@@ -64,6 +68,7 @@ type NotificationProfile struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
 	Origin     string `json:"origin"`
+	Account    string `json:"account,omitempty"`
 	Cursor     string `json:"cursor,omitempty"`
 	ETag       string `json:"etag,omitempty"`
 	Status     string `json:"status,omitempty"` // connected, offline, expired, error
@@ -551,10 +556,14 @@ func upsertELNProfileLocked(cfg *AppConfig, profile ELNProfile) (ELNProfile, err
 		return ELNProfile{}, errors.New("profile id and origin are required")
 	}
 
+	account := strings.TrimSpace(profile.Account)
 	cleanTags := mergeModuleTags(nil, profile.Modules)
 	for i := range cfg.Profiles {
 		existing := &cfg.Profiles[i]
-		if existing.ID == id || strings.EqualFold(existing.Origin, origin) {
+		// Same ID, or same ELN and same account: two accounts on one ELN are
+		// separate profiles.
+		sameAccount := strings.EqualFold(strings.TrimSpace(existing.Account), account)
+		if existing.ID == id || (strings.EqualFold(existing.Origin, origin) && sameAccount) {
 			if name := strings.TrimSpace(profile.Name); name != "" {
 				existing.Name = name
 			}
@@ -570,6 +579,7 @@ func upsertELNProfileLocked(cfg *AppConfig, profile ELNProfile) (ELNProfile, err
 		ID:      id,
 		Name:    strings.TrimSpace(profile.Name),
 		Origin:  origin,
+		Account: account,
 		Modules: cleanTags,
 	}
 	cfg.Profiles = append(cfg.Profiles, inserted)
@@ -1034,6 +1044,7 @@ func LoadNotificationConfig() NotificationsConfig {
 			ID:         p.ID,
 			Name:       p.Name,
 			Origin:     p.Origin,
+			Account:    p.Account,
 			Cursor:     st.Cursor,
 			ETag:       st.ETag,
 			Status:     st.Status,
@@ -1084,6 +1095,7 @@ func UpsertNotificationProfile(profile NotificationProfile) (NotificationProfile
 		ID:      profile.ID,
 		Name:    profile.Name,
 		Origin:  profile.Origin,
+		Account: profile.Account,
 		Modules: []string{"notifications"},
 	})
 	if err != nil {
@@ -1121,6 +1133,7 @@ func UpsertNotificationProfile(profile NotificationProfile) (NotificationProfile
 		ID:         sharedProf.ID,
 		Name:       sharedProf.Name,
 		Origin:     sharedProf.Origin,
+		Account:    sharedProf.Account,
 		Cursor:     st.Cursor,
 		ETag:       st.ETag,
 		Status:     st.Status,
