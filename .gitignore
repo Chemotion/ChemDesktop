@@ -1,0 +1,19 @@
+# IDEs
+.vs/
+.idea/
+
+# Go compiled binaries
+/chemdesktop
+/chemdesktop.exe
+/dist/
+
+# Test / coverage output
+coverage.out
+*.test
+
+# OS cruft
+.DS_Store
+
+# NOTE: rsrc_windows_*.syso are intentionally NOT ignored. `go build` auto-links
+# them to embed the Windows icon/manifest; regenerate with `go-winres make` from
+# winres/winres.json if winres.json changes.

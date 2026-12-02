@@ -1,0 +1,323 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number for release (without leading v)'
+        required: true
+        default: '0.1.0'
+      allow_unsigned:
+        description: 'Allow publishing unsigned v1.0.0+ release (ignored for pre-1.0 versions, which always publish)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      is_major_stable: ${{ steps.meta.outputs.is_major_stable }}
+    steps:
+      - name: Determine version and signing policy
+        id: meta
+        env:
+          SIGNPATH_ENABLED: ${{ vars.SIGNPATH_ENABLED }}
+          ALLOW_UNSIGNED: ${{ inputs.allow_unsigned }}
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="${{ github.event.inputs.version }}"
+            VER="${VER#v}"
+          fi
+          if [[ -z "${VER}" ]]; then
+            echo "Error: empty release version." >&2
+            exit 1
+          fi
+
+          MAJOR="${VER%%.*}"
+          IS_PRERELEASE="false"
+          if [[ "${VER}" == *"-"* ]]; then
+            IS_PRERELEASE="true"
+          fi
+
+          IS_MAJOR_STABLE="false"
+          if [[ "${MAJOR}" =~ ^[0-9]+$ ]] && (( MAJOR >= 1 )) && [[ "${IS_PRERELEASE}" == "false" ]]; then
+            IS_MAJOR_STABLE="true"
+          fi
+
+          if [[ "${IS_MAJOR_STABLE}" == "true" && "${SIGNPATH_ENABLED}" != "true" && "${ALLOW_UNSIGNED}" != "true" ]]; then
+            echo "Error: stable major release v${VER} requires SIGNPATH_ENABLED=true (or explicit allow_unsigned=true override)." >&2
+            exit 1
+          fi
+
+          echo "version=${VER}" >> "${GITHUB_OUTPUT}"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
+          echo "is_major_stable=${IS_MAJOR_STABLE}" >> "${GITHUB_OUTPUT}"
+          echo "Release v${VER} (prerelease=${IS_PRERELEASE}, major_stable=${IS_MAJOR_STABLE}, signpath=${SIGNPATH_ENABLED:-false})"
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Verify Go modules
+        run: go mod verify
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race ./...
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: Frontend JS syntax and unit tests
+        run: |
+          node --check frontend/helpers.js
+          node --check frontend/shell.js
+          node --check frontend/modules/locallink.js
+          node --check frontend/modules/notifications.js
+          node --test tests/frontend/helpers.test.mjs
+
+  build:
+    needs: [prepare, test]
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            goos: linux
+            goarch: amd64
+            cgo_enabled: '0'
+            ext: ''
+            extra_ldflags: ''
+          - runner: ubuntu-latest
+            goos: linux
+            goarch: arm64
+            cgo_enabled: '0'
+            ext: ''
+            extra_ldflags: ''
+          - runner: macos-latest
+            goos: darwin
+            goarch: amd64
+            # macOS native AppKit menu bar tray (fyne.io/systray) requires CGO_ENABLED=1
+            cgo_enabled: '1'
+            ext: ''
+            extra_ldflags: ''
+          - runner: macos-latest
+            goos: darwin
+            goarch: arm64
+            # macOS native AppKit menu bar tray (fyne.io/systray) requires CGO_ENABLED=1
+            cgo_enabled: '1'
+            ext: ''
+            extra_ldflags: ''
+          - runner: ubuntu-latest
+            goos: windows
+            goarch: amd64
+            cgo_enabled: '0'
+            ext: '.exe'
+            extra_ldflags: '-H=windowsgui '
+
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build binary
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          CGO_ENABLED: ${{ matrix.cgo_enabled }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags "${{ matrix.extra_ldflags }}-s -w -X main.appVersion=${RELEASE_VERSION}" -o "dist/chemdesktop-${RELEASE_VERSION}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" .
+
+      - name: Package Linux .deb and .rpm (nFPM)
+        if: matrix.goos == 'linux'
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          ./packaging/linux/build-packages.sh \
+            --version "${RELEASE_VERSION}" \
+            --arch "${{ matrix.goarch }}" \
+            --binary "dist/chemdesktop-${RELEASE_VERSION}-linux-${{ matrix.goarch }}" \
+            --out dist
+
+      - name: Package Windows .msi (nFPM)
+        if: matrix.goos == 'windows'
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          ./packaging/windows/build-msi.sh \
+            --version "${RELEASE_VERSION}" \
+            --arch "${{ matrix.goarch }}" \
+            --binary "dist/chemdesktop-${RELEASE_VERSION}-windows-${{ matrix.goarch }}.exe" \
+            --out dist
+
+      - name: Upload unsigned Windows staging artifact (for SignPath)
+        if: matrix.goos == 'windows' && vars.SIGNPATH_ENABLED == 'true'
+        id: upload_unsigned_windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-windows-${{ matrix.goarch }}
+          path: dist/
+          retention-days: 1
+
+      - name: Sign Windows artifacts via SignPath.io Foundation
+        if: matrix.goos == 'windows' && vars.SIGNPATH_ENABLED == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ secrets.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ secrets.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.upload_unsigned_windows.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist-signed
+
+      - name: Replace unsigned Windows artifacts with signed outputs
+        if: matrix.goos == 'windows' && vars.SIGNPATH_ENABLED == 'true'
+        run: |
+          rm -rf dist/*
+          cp -r dist-signed/* dist/
+
+      - name: Import macOS signing credentials (if configured)
+        if: matrix.goos == 'darwin'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          if [[ -z "${MACOS_CERT_P12_BASE64}" || -z "${MACOS_SIGNING_IDENTITY}" ]]; then
+            echo "macOS signing secrets not configured; packaging unsigned .app/.dmg."
+            exit 0
+          fi
+          KEYCHAIN_PATH="${RUNNER_TEMP}/signing.keychain-db"
+          KEYCHAIN_PASS="$(openssl rand -hex 24)"
+          CERT_PATH="${RUNNER_TEMP}/cert.p12"
+          printf '%s' "${MACOS_CERT_P12_BASE64}" | base64 --decode > "${CERT_PATH}"
+          security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+          security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security import "${CERT_PATH}" -k "${KEYCHAIN_PATH}" -P "${MACOS_CERT_PASSWORD}" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security list-keychains -d user -s "${KEYCHAIN_PATH}" login.keychain-db
+          rm -f "${CERT_PATH}"
+          echo "APPLE_SIGNING_IDENTITY=${MACOS_SIGNING_IDENTITY}" >> "${GITHUB_ENV}"
+          if [[ -n "${NOTARY_KEY_BASE64}" && -n "${NOTARY_KEY_ID}" && -n "${NOTARY_ISSUER_ID}" ]]; then
+            NOTARY_PATH="${RUNNER_TEMP}/notary.p8"
+            printf '%s' "${NOTARY_KEY_BASE64}" | base64 --decode > "${NOTARY_PATH}"
+            echo "APPLE_NOTARY_KEY_PATH=${NOTARY_PATH}" >> "${GITHUB_ENV}"
+            echo "APPLE_NOTARY_KEY_ID=${NOTARY_KEY_ID}" >> "${GITHUB_ENV}"
+            echo "APPLE_NOTARY_ISSUER_ID=${NOTARY_ISSUER_ID}" >> "${GITHUB_ENV}"
+          fi
+
+      - name: Package macOS .app and .dmg
+        if: matrix.goos == 'darwin'
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          ./packaging/macos/build-dmg.sh \
+            --version "${RELEASE_VERSION}" \
+            --arch "${{ matrix.goarch }}" \
+            --binary "dist/chemdesktop-${RELEASE_VERSION}-darwin-${{ matrix.goarch }}" \
+            --out dist
+
+      - name: Cleanup macOS signing credentials
+        if: always() && matrix.goos == 'darwin'
+        run: |
+          rm -f "${RUNNER_TEMP}/cert.p12" "${RUNNER_TEMP}/notary.p8"
+          security delete-keychain "${RUNNER_TEMP}/signing.keychain-db" >/dev/null 2>&1 || true
+
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: 'dist/*'
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chemdesktop-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/
+
+  release:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: chemdesktop-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: dist
+        run: |
+          LC_ALL=C sha256sum chemdesktop* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+          SIGNPATH_ENABLED: ${{ vars.SIGNPATH_ENABLED }}
+        run: |
+          FLAGS=()
+          if [[ "${IS_PRERELEASE}" == "true" ]]; then
+            FLAGS+=(--prerelease)
+          fi
+
+          NOTE="Verify downloads using \`sha256sum -c SHA256SUMS.txt\` or \`gh attestation verify <file> --owner Chemotion\`."
+          if [[ "${SIGNPATH_ENABLED}" != "true" ]]; then
+            NOTE="> **Pre-1.0 Testing Build (Unsigned Windows/macOS executables):** Windows Authenticode signing via SignPath.io Foundation activates for \`v1.0.0+\` major releases. ${NOTE}"
+          fi
+
+          gh release create "v${RELEASE_VERSION}" \
+            "${FLAGS[@]}" \
+            --target "${{ github.sha }}" \
+            --title "v${RELEASE_VERSION}" \
+            --notes "${NOTE}" \
+            --generate-notes \
+            dist/*

@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ChemDesktop</title>
+  <link rel="stylesheet" href="app.css">
+  <link rel="icon" type="image/png" href="/assets/icon.png">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Header -->
+    <header class="app-header">
+      <div id="app-brand" class="header-left" title="ChemDesktop">
+        <svg class="app-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span class="app-title">ChemDesktop</span>
+        <button id="version-pill" class="version-pill" type="button" title="ChemDesktop version">v0.1.0</button>
+      </div>
+
+      <nav class="module-nav" aria-label="ChemDesktop Modules">
+        <button id="tab-locallink" class="module-tab active" type="button" data-module="locallink">
+          <span>Local Files</span>
+        </button>
+        <button id="tab-notifications" class="module-tab" type="button" data-module="notifications">
+          <span>Notifications</span>
+          <span id="notifications-badge" class="nav-badge hidden">0</span>
+          <span id="notifications-expired-dot" class="nav-alert-dot hidden" title="One or more ELN sessions expired"></span>
+        </button>
+      </nav>
+
+      <div class="header-right">
+        <button id="handlers-btn" class="icon-btn" title="Default Applications (file handlers)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button id="theme-btn" class="icon-btn" title="Toggle Theme">
+          <svg class="theme-icon-light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
+          </svg>
+        </button>
+        <button id="export-btn" class="icon-btn" title="Copy portable settings to clipboard (JSON)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+          </svg>
+        </button>
+        <button id="import-btn" class="icon-btn" title="Paste portable settings from clipboard (JSON)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- LocalLink Module View -->
+    <main id="view-locallink" class="app-main module-view">
+      <div class="files-header">
+        <h1 class="section-title">Local Files</h1>
+        <div class="action-buttons">
+          <button id="upload-delete-btn" class="btn btn-primary" title="Upload all edited files and delete local copies">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Upload &amp; Delete</span>
+          </button>
+          <button id="upload-all-btn" class="btn btn-secondary" title="Upload all edited files and keep local copies">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Upload &amp; Keep</span>
+          </button>
+          <button id="scan-folder-btn" class="btn btn-secondary" title="Scan download directory for untracked files">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Scan Folder</span>
+          </button>
+          <button id="clear-all-btn" class="btn btn-danger" title="Clear all local downloads from database and disk">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Clear All</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="viewport-card">
+        <div id="tree-container"></div>
+        <div id="empty-state" class="empty-state hidden">
+          <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <h3>No files available</h3>
+          <p>Start by opening Chemotion ELN files locally.</p>
+        </div>
+      </div>
+    </main>
+
+    <!-- Notifications Module View -->
+    <main id="view-notifications" class="app-main module-view hidden">
+      <div class="files-header">
+        <div class="notif-title-group">
+          <h1 class="section-title">Notifications</h1>
+          <span id="notif-profiles-summary" class="notif-summary-chip">No ELN paired</span>
+        </div>
+        <div class="action-buttons">
+          <button id="notif-sync-btn" class="btn btn-secondary" type="button" title="Poll paired Chemotion ELN instances now">
+            <span>Sync Now</span>
+          </button>
+          <button id="notif-mark-all-btn" class="btn btn-secondary" type="button" title="Mark all notifications read">
+            <span>Mark All Read</span>
+          </button>
+          <button id="notif-pair-btn" class="btn btn-primary" type="button" title="Pair a Chemotion ELN notification feed">
+            <span>+ Pair ELN</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="notif-profiles-bar" class="notif-profiles-bar"></div>
+
+      <div class="viewport-card">
+        <div id="notif-list" class="notif-list"></div>
+        <div id="notif-empty-state" class="empty-state hidden">
+          <h3>No notifications yet</h3>
+          <p>Pair a Chemotion ELN instance to receive durable desktop notifications.</p>
+        </div>
+      </div>
+    </main>
+
+    <!-- Footer / Status Bar -->
+    <footer class="app-footer">
+      <div id="progress-bar-container" class="progress-bar-container hidden">
+        <div class="progress-info">
+          <span id="progress-text">Uploading...</span>
+          <span id="progress-percent">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="progress-bar" class="progress-fill"></div>
+        </div>
+      </div>
+      <div class="status-right">
+        <span id="status-message">Ready</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Custom Context Menu -->
+  <div id="context-menu" class="context-menu hidden">
+    <div class="menu-item" data-action="open-file">Open file</div>
+    <div class="menu-item" data-action="open-dir">Open containing folder</div>
+    <div class="menu-item" data-action="set-handler">Set default application...</div>
+    <div class="menu-divider"></div>
+    <div class="menu-item" data-action="upload-keep">Upload &amp; keep locally</div>
+    <div class="menu-item" data-action="upload-delete">Upload &amp; delete locally</div>
+    <div class="menu-divider"></div>
+    <div class="menu-item" data-action="duplicate">Duplicate file</div>
+    <div class="menu-divider"></div>
+    <div class="menu-item danger" data-action="delete">Delete file locally</div>
+  </div>
+
+  <!-- Modal for confirmation and portable settings JSON -->
+  <div id="modal-container" class="modal-container hidden">
+    <div class="modal-box">
+      <h3 id="modal-title">Confirm Action</h3>
+      <p id="modal-desc"></p>
+      <textarea id="modal-textarea" class="modal-textarea hidden" rows="8" placeholder='{"schemaVersion":1,"theme":"dark","modules":{"locallink":{"fileHandlers":{}}}}'></textarea>
+      <p id="modal-error" class="modal-error hidden"></p>
+      <div class="modal-actions">
+        <button id="modal-cancel-btn" class="btn btn-secondary">Cancel</button>
+        <button id="modal-confirm-btn" class="btn btn-primary">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal for default file handlers -->
+  <div id="handlers-modal" class="modal-container hidden">
+    <div class="modal-box modal-box-wide">
+      <h3>Default Applications</h3>
+      <p>Register local executables to open specific file extensions instead of the OS default (for example, map <code>.docx</code> to OpenOffice or LibreOffice).</p>
+      <div id="handlers-list" class="handlers-list"></div>
+      <div class="handler-form">
+        <div class="handler-form-row">
+          <input type="text" id="handler-ext-input" placeholder=".docx" />
+          <input type="text" id="handler-exec-input" placeholder="/usr/bin/soffice or C:\Program Files\OpenOffice 4\program\soffice.exe" />
+        </div>
+        <input type="text" id="handler-args-input" placeholder="Optional arguments, e.g. --writer (use {file} for custom file arg position)" />
+      </div>
+      <p id="handlers-error" class="modal-error hidden"></p>
+      <div class="modal-actions">
+        <button id="handlers-close-btn" class="btn btn-secondary">Close</button>
+        <button id="handlers-save-btn" class="btn btn-primary">Save Handler</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal for manual ELN notification pairing -->
+  <div id="pair-modal" class="modal-container hidden">
+    <div class="modal-box">
+      <h3>Pair Chemotion ELN</h3>
+      <p>Connect ChemDesktop to receive stateless HTTPS notifications from a Chemotion ELN instance.</p>
+      <div class="handler-form">
+        <input type="url" id="pair-origin-input" placeholder="https://eln.example.org" />
+        <input type="text" id="pair-name-input" placeholder="Display name (e.g. Lab ELN)" />
+        <input type="password" id="pair-token-input" placeholder="chemtoken_..." autocomplete="off" />
+      </div>
+      <p id="pair-error" class="modal-error hidden"></p>
+      <div class="modal-actions">
+        <button id="pair-cancel-btn" class="btn btn-secondary" type="button">Cancel</button>
+        <button id="pair-save-btn" class="btn btn-primary" type="button">Pair ELN</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal for app version and update status -->
+  <div id="update-modal" class="modal-container hidden">
+    <div class="modal-box">
+      <h3>ChemDesktop Updates</h3>
+      <p id="update-modal-summary"></p>
+      <p id="update-modal-detail" class="update-detail"></p>
+      <p id="update-error" class="modal-error hidden"></p>
+      <div class="modal-actions update-modal-actions">
+        <button id="update-toggle-btn" class="btn btn-secondary" type="button">Disable Auto-Check</button>
+        <div class="update-modal-right-actions">
+          <button id="update-release-btn" class="btn btn-primary hidden" type="button">Download Release</button>
+          <button id="update-check-btn" class="btn btn-secondary" type="button">Check Now</button>
+          <button id="update-close-btn" class="btn btn-secondary" type="button">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="helpers.js"></script>
+  <script src="shell.js"></script>
+  <script src="modules/locallink.js"></script>
+  <script src="modules/notifications.js"></script>
+</body>
+</html>

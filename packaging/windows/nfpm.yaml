@@ -1,0 +1,55 @@
+name: "chemdesktop"
+arch: "${GOARCH}"
+platform: "windows"
+version: "${VERSION}"
+maintainer: "Chemotion / SCC KIT <mekky@kit.edu>"
+description: "ChemDesktop modular desktop companion for Chemotion ELN"
+vendor: "Chemotion"
+homepage: "https://github.com/Chemotion/ChemDesktop"
+license: "MIT"
+
+contents:
+  - src: "${BINARY_PATH}"
+    dst: "chemdesktop.exe"
+    expand: true
+  - src: "LICENSE"
+    dst: "LICENSE.txt"
+    type: "license"
+
+msi:
+  product_name: "ChemDesktop"
+  manufacturer: "Chemotion / SCC KIT"
+  upgrade_code: "{D6DA0C82-15E5-4D3A-BAF1-A2D90DA9489F}"
+  install_dir: "ChemDesktop"
+  per_user: true
+  minimal_ui: true
+  file_versions:
+    chemdesktop.exe: "${MSI_FILE_VERSION}"
+  upgrade:
+    allow_same_version: true
+  shortcuts:
+    - name: "ChemDesktop"
+      target: "chemdesktop.exe"
+      directory: "ProgramMenuFolder"
+      description: "Modular desktop companion for Chemotion ELN"
+      icon: "${BINARY_PATH}"
+  registry:
+    - root: "HKCU"
+      key: 'Software\Classes\chemotion'
+      name: ""
+      value: "URL:Chemotion Protocol"
+    - root: "HKCU"
+      key: 'Software\Classes\chemotion'
+      name: "URL Protocol"
+      value: ""
+    - root: "HKCU"
+      key: 'Software\Classes\chemotion\DefaultIcon'
+      name: ""
+      value: '"[INSTALLFOLDER]chemdesktop.exe",0'
+    - root: "HKCU"
+      key: 'Software\Classes\chemotion\shell\open\command'
+      name: ""
+      value: '"[INSTALLFOLDER]chemdesktop.exe" "%1"'
+  signature:
+    pfx_file: "${NFPM_MSI_PFX_FILE}"
+    timestamp_url: "${NFPM_MSI_TIMESTAMP_URL}"

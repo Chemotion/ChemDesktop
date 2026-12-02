@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check formatting (gofmt)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [[ -n "${unformatted}" ]]; then
+            echo "Files not gofmt'd:"
+            echo "${unformatted}"
+            exit 1
+          fi
+
+      - name: Check os/exec allowlist
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          found="$(grep -rl '"os/exec"' --include='*.go' . | sed 's|^\./||' | sort)"
+          allowed=$'core/config/config.go\ncore/host.go\ncore/notify/notify.go\nmodules/locallink/launcher.go'
+          if [[ "${found}" != "${allowed}" ]]; then
+            echo "Unexpected os/exec imports detected!"
+            echo "Expected:"
+            echo "${allowed}"
+            echo "Found:"
+            echo "${found}"
+            exit 1
+          fi
+
+      - name: Verify Go modules
+        run: go mod verify
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test (race detector)
+        run: go test -race -v ./...
+
+      - name: Vulnerability check (govulncheck)
+        if: matrix.os == 'ubuntu-latest'
+        uses: golang/govulncheck-action@v1
+        with:
+          go-version-file: go.mod
+
+      - name: Static analysis (staticcheck)
+        if: matrix.os == 'ubuntu-latest'
+        uses: dominikh/staticcheck-action@v1
+        with:
+          version: latest
+          install-go: false
+
+      - name: Setup Node.js
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+
+      - name: Frontend JS syntax and unit tests
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          node --check frontend/helpers.js
+          node --check frontend/shell.js
+          node --check frontend/modules/locallink.js
+          node --check frontend/modules/notifications.js
+          node --test tests/frontend/helpers.test.mjs
+
+      - name: Build (CGO_ENABLED=0 default)
+        env:
+          CGO_ENABLED: '0'
+        run: go build ./...
+
+      - name: Verify cross-platform vet and build (macOS / Windows / 386)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go vet ./...
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ./...
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...
+          CGO_ENABLED=0 GOARCH=386 go vet ./...
+
+      - name: Verify Linux .deb and .rpm packaging
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          ./packaging/linux/build-packages.sh --version 0.1.0 --arch amd64 --out /tmp/pkg-ci
+          dpkg-deb --info /tmp/pkg-ci/chemdesktop_0.1.0_amd64.deb
+          dpkg-deb --contents /tmp/pkg-ci/chemdesktop_0.1.0_amd64.deb | grep -q "/usr/bin/chemdesktop"
+          dpkg-deb --contents /tmp/pkg-ci/chemdesktop_0.1.0_amd64.deb | grep -q "/usr/share/applications/chemdesktop.desktop"
+          test -s /tmp/pkg-ci/chemdesktop-0.1.0-1.x86_64.rpm
+          file /tmp/pkg-ci/chemdesktop-0.1.0-1.x86_64.rpm | grep -q "RPM v3.0"
+          rm -rf /tmp/pkg-ci
+
+      - name: Verify Windows .msi packaging
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          ./packaging/windows/build-msi.sh --version 0.1.0 --arch amd64 --out /tmp/msi-ci
+          test -s /tmp/msi-ci/chemdesktop_0.1.0_amd64.msi
+          file /tmp/msi-ci/chemdesktop_0.1.0_amd64.msi | grep -qiE "MSI Installer|Composite Document File|OLE"
+          rm -rf /tmp/msi-ci
+
+      - name: Build (macOS native tray with CGO_ENABLED=1)
+        if: matrix.os == 'macos-latest'
+        env:
+          CGO_ENABLED: '1'
+        run: go build ./...
+
+      - name: Verify macOS .app and .dmg packaging
+        if: matrix.os == 'macos-latest'
+        run: |
+          ARCH="$(go env GOARCH)"
+          ./packaging/macos/build-dmg.sh --version 0.1.0 --arch "${ARCH}" --out /tmp/dmg-ci
+          hdiutil verify "/tmp/dmg-ci/chemdesktop_0.1.0_${ARCH}.dmg"
+          rm -rf /tmp/dmg-ci

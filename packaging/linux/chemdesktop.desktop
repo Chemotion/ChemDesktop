@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=ChemDesktop
+Comment=Modular desktop companion for Chemotion ELN (local file editing & notifications)
+Exec=/usr/bin/chemdesktop %U
+TryExec=/usr/bin/chemdesktop
+Icon=chemdesktop
+Terminal=false
+Type=Application
+Categories=Science;Chemistry;Utility;
+MimeType=x-scheme-handler/chemotion;
+StartupNotify=false

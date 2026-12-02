@@ -1,0 +1,58 @@
+name: "chemdesktop"
+arch: "${GOARCH}"
+platform: "linux"
+version: "${VERSION}"
+release: "${RELEASE}"
+section: "science"
+priority: "optional"
+maintainer: "Chemotion / SCC KIT <mekky@kit.edu>"
+description: |
+  ChemDesktop modular desktop companion for Chemotion ELN
+  Provides local file editing/sync (LocalLink) and durable HTTPS
+  notifications via the chemotion:// protocol handler and system tray.
+vendor: "Chemotion"
+homepage: "https://github.com/Chemotion/ChemDesktop"
+license: "MIT"
+
+contents:
+  - src: "${BINARY_PATH}"
+    dst: "/usr/bin/chemdesktop"
+    expand: true
+    file_info:
+      mode: 0755
+  - src: "packaging/linux/chemdesktop.desktop"
+    dst: "/usr/share/applications/chemdesktop.desktop"
+    file_info:
+      mode: 0644
+  - src: "assets/icon.png"
+    dst: "/usr/share/icons/hicolor/128x128/apps/chemdesktop.png"
+    file_info:
+      mode: 0644
+  - src: "assets/icon.png"
+    dst: "/usr/share/pixmaps/chemdesktop.png"
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: "packaging/linux/postinstall.sh"
+  postremove: "packaging/linux/postremove.sh"
+
+rpm:
+  group: "Applications/Engineering"
+  compression: "gzip"
+
+overrides:
+  deb:
+    depends:
+      - desktop-file-utils
+      - xdg-utils
+      - hicolor-icon-theme
+    recommends:
+      - libnotify-bin
+  rpm:
+    depends:
+      - desktop-file-utils
+      - xdg-utils
+      - hicolor-icon-theme
+    recommends:
+      - libnotify

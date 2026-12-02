@@ -1,0 +1,78 @@
+# ChemDesktop User Guide
+
+**ChemDesktop** is your modular desktop companion for **Chemotion ELN**. It gives you a simple local web dashboard and system tray menu with two built-in modules:
+
+1. **Local Files** — Open files from a Chemotion ELN server in your desktop applications, track local edits automatically, and upload changes back.
+2. **Notifications** — Pair one or more Chemotion ELN instances to receive reliable desktop notifications even while browser tabs are closed.
+
+For installation and protocol-handler setup, see the [README](../README.md). For architecture and contribution details, see the [Contributing Guide](../CONTRIBUTING.md).
+
+---
+
+## Starting the App
+
+Launch **ChemDesktop** (from your applications menu or by running `chemdesktop`). On start it:
+
+- adds the ChemDesktop icon to your system tray,
+- opens `http://127.0.0.1:41937` in your default web browser, and
+- listens for `chemotion://` links.
+
+Closing the browser tab does **not** stop ChemDesktop; it continues monitoring files and polling paired ELN notifications in the background. Launching `chemdesktop` again brings the running dashboard back to the front.
+
+### System Tray Menu
+
+| Menu item                                 | What it does                                                                           |
+| ----------------------------------------- | -------------------------------------------------------------------------------------- |
+| **Open ChemDesktop**                      | Open `http://127.0.0.1:41937` in your default browser.                                 |
+| **Upload & Delete**                       | Upload all edited local files back to their origin ELN and delete local copies.        |
+| **Upload & Keep**                         | Upload all edited local files back to their origin ELN and keep local copies (_kept_). |
+| **Sync Notifications Now**                | Poll all paired ELN instances immediately for new notifications.                       |
+| **Reconnect …** _(shown only if expired)_ | Re-open pairing if an ELN notification token was revoked or expired.                   |
+| **Reload ChemDesktop**                    | Gracefully restart the ChemDesktop background service.                                 |
+| **Quit ChemDesktop**                      | Stop the local server, drain active tasks, close the database, and quit.               |
+
+On headless machines without a desktop session, pass `--no-tray` or set `CHEMDESKTOP_NO_TRAY=1` (headless Linux without D-Bus/X11/Wayland disables the tray automatically).
+
+---
+
+## Local Files Module
+
+1. **Open a link.** Click a `chemotion://` link in Chemotion ELN. ChemDesktop downloads the file into a per-server folder and opens it in your editor.
+2. **Edit.** Save changes in any desktop application. ChemDesktop detects edits every few seconds via SHA-256 checksums.
+3. **Upload.** Use row actions, right-click a file, or click **Upload & Keep** / **Upload & Delete** to send changes back to Chemotion ELN.
+
+### Custom Default Applications (e.g. OpenOffice for `.docx`)
+
+Click **Default Applications** (the wrench icon in the header) or right-click a file → **Set default application...** to map a file extension (`.docx`, `.dx`, `.mol`) to a local executable and optional arguments (`{file}` marks where the file path is inserted).
+
+### Scan Folder & Clear All
+
+- **Scan Folder** links new files you placed manually alongside downloaded files and prunes records for files deleted from disk.
+- **Clear All** removes all tracked local files and history.
+
+---
+
+## Notifications Module
+
+1. Switch to the **Notifications** tab in ChemDesktop or click a **Connect to ChemDesktop** (`chemotion://notifications/pair`) link in your Chemotion ELN.
+2. ChemDesktop stores the ELN access token securely inside `secrets.json` (`0600`) and polls your paired ELN(s) over HTTPS at a configurable interval (default 45s).
+3. When multiple notifications arrive while your computer was asleep or offline, ChemDesktop summarizes batches of 4 or more into a single desktop notification to avoid notification spam.
+4. Click any notification card in the dashboard to mark it read and open its Chemotion ELN page. If a token expires (`401`), polling pauses cleanly and **Reconnect** appears in both the dashboard and system tray.
+
+---
+
+## Settings Portability & Updates
+
+- **Copy / Paste Settings**: Exports and imports `schemaVersion: 1` JSON containing theme, module preferences, custom file handlers, and notification polling interval — never download histories, local machine paths, or ELN tokens.
+- **Passive Update Indicator**: Click the header version pill (`v0.1.0`, yellow for patch updates, red for minor/major updates) to check manually or disable auto-checks (`--disable-update-check` / `CHEMDESKTOP_DISABLE_UPDATE_CHECK=1`).
+
+---
+
+## Data & File Locations
+
+- **Downloaded files**: `~/Documents/ChemDesktop/` (`~/ChemDesktop/` on Linux if `Documents` does not exist), organized by server hostname.
+- **App data**:
+  - Linux: `~/.config/ChemDesktop/`
+  - macOS: `~/Library/Application Support/ChemDesktop/`
+  - Windows: `%APPDATA%\ChemDesktop\`
+    Contains `config.json`, `secrets.json`, `notifications.json`, `downloads.db`, `session.token`, `chemdesktop.log`, and optional `ca.pem` for institutional CA certificates.
