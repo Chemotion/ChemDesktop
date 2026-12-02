@@ -16,6 +16,7 @@ func setupTestDB(t *testing.T) string {
 	tempDir := t.TempDir()
 	if runtime.GOOS == "windows" {
 		t.Setenv("APPDATA", tempDir)
+		t.Setenv("USERPROFILE", tempDir)
 	} else {
 		t.Setenv("XDG_CONFIG_HOME", tempDir)
 		t.Setenv("HOME", tempDir)

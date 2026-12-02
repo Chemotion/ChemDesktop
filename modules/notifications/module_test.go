@@ -16,7 +16,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/Chemotion/ChemDesktop/core"
 	"github.com/Chemotion/ChemDesktop/core/client"
@@ -248,9 +247,8 @@ func TestPairingPollETagCoalesceAuthPauseAndAck(t *testing.T) {
 		t.Fatalf("expected 0600 on secrets.json, got %v", info.Mode().Perm())
 	}
 
-	host.clearNotifs()
-	// Give async pair poll a brief moment OR reset hitCount and run synchronous PollAll.
-	time.Sleep(50 * time.Millisecond)
+	// Wait deterministically for the async post-pair poll goroutine to finish.
+	mod.wg.Wait()
 	host.clearNotifs()
 
 	// Ensure deterministic test start by checking state & polling 304 vs fresh.

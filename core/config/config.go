@@ -208,11 +208,6 @@ func NewRuntimeViper() *viper.Viper {
 	return v
 }
 
-func boolPtr(b bool) *bool {
-	v := b
-	return &v
-}
-
 func cloneBoolPtr(b *bool) *bool {
 	if b == nil {
 		return nil

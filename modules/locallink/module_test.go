@@ -244,11 +244,21 @@ func TestHandleDeepLinkDownloadEditAndUpload(t *testing.T) {
 	defer ts.Close()
 
 	// Point .dx handler to a safe no-op executable so openFileInOS succeeds headlessly.
-	noop := filepath.Join(t.TempDir(), "noop.sh")
-	if err := os.WriteFile(noop, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
-		t.Fatal(err)
+	var noopHandler config.FileHandler
+	if runtime.GOOS == "windows" {
+		comspec := os.Getenv("COMSPEC")
+		if strings.TrimSpace(comspec) == "" {
+			comspec = "cmd.exe"
+		}
+		noopHandler = config.FileHandler{Executable: comspec, Args: []string{"/c", "rem"}}
+	} else {
+		noop := filepath.Join(t.TempDir(), "noop.sh")
+		if err := os.WriteFile(noop, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		noopHandler = config.FileHandler{Executable: noop}
 	}
-	if _, _, err := config.SetFileHandler(".dx", config.FileHandler{Executable: noop}); err != nil {
+	if _, _, err := config.SetFileHandler(".dx", noopHandler); err != nil {
 		t.Fatal(err)
 	}
 

@@ -78,6 +78,7 @@ func TestCleanupEmptyDirectories(t *testing.T) {
 	// Set download dir path internally
 	if runtime.GOOS == "windows" {
 		t.Setenv("APPDATA", tempDir)
+		t.Setenv("USERPROFILE", tempDir)
 	} else {
 		t.Setenv("XDG_CONFIG_HOME", tempDir)
 		t.Setenv("HOME", tempDir)
@@ -111,6 +112,7 @@ func TestDuplicateAndRenameFile(t *testing.T) {
 	tempDir := t.TempDir()
 	if runtime.GOOS == "windows" {
 		t.Setenv("APPDATA", tempDir)
+		t.Setenv("USERPROFILE", tempDir)
 	} else {
 		t.Setenv("XDG_CONFIG_HOME", tempDir)
 		t.Setenv("HOME", tempDir)
@@ -165,6 +167,7 @@ func TestScanFolderForNewFilesAndMonitorTrackedFiles(t *testing.T) {
 	tempDir := t.TempDir()
 	if runtime.GOOS == "windows" {
 		t.Setenv("APPDATA", tempDir)
+		t.Setenv("USERPROFILE", tempDir)
 	} else {
 		t.Setenv("XDG_CONFIG_HOME", tempDir)
 		t.Setenv("HOME", tempDir)
@@ -247,8 +250,8 @@ func TestScanFolderForNewFilesAndMonitorTrackedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScanFolderForNewFiles failed after deletion: %v", err)
 	}
-	if missingCount != 1 {
-		t.Errorf("expected 1 missing file, got %d", missingCount)
+	if newCount != 0 || missingCount != 1 {
+		t.Errorf("expected newCount=0 missingCount=1, got new=%d missing=%d", newCount, missingCount)
 	}
 }
 
@@ -301,6 +304,7 @@ func TestMonitorTrackedFilesReturnAndCachePruning(t *testing.T) {
 	tempDir := t.TempDir()
 	if runtime.GOOS == "windows" {
 		t.Setenv("APPDATA", tempDir)
+		t.Setenv("USERPROFILE", tempDir)
 	} else {
 		t.Setenv("XDG_CONFIG_HOME", tempDir)
 		t.Setenv("HOME", tempDir)
@@ -417,6 +421,7 @@ func TestScanFolderSkipsBackupFiles(t *testing.T) {
 	tempDir := t.TempDir()
 	if runtime.GOOS == "windows" {
 		t.Setenv("APPDATA", tempDir)
+		t.Setenv("USERPROFILE", tempDir)
 	} else {
 		t.Setenv("XDG_CONFIG_HOME", tempDir)
 		t.Setenv("HOME", tempDir)
@@ -466,6 +471,7 @@ func TestPruneMissingDownloads(t *testing.T) {
 	tempDir := t.TempDir()
 	if runtime.GOOS == "windows" {
 		t.Setenv("APPDATA", tempDir)
+		t.Setenv("USERPROFILE", tempDir)
 	} else {
 		t.Setenv("XDG_CONFIG_HOME", tempDir)
 		t.Setenv("HOME", tempDir)
