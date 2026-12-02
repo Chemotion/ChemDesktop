@@ -88,7 +88,7 @@ run_nfpm() {
   if command -v nfpm >/dev/null 2>&1; then
     nfpm "$@"
   else
-    go run "github.com/goreleaser/nfpm/v2/cmd/nfpm@${NFPM_VERSION}" "$@"
+    env -u GOOS -u GOARCH go run "github.com/goreleaser/nfpm/v2/cmd/nfpm@${NFPM_VERSION}" "$@"
   fi
 }
 
@@ -109,7 +109,7 @@ MSI_FILE_VERSION="${_maj:-0}.${_min:-0}.${_pat:-0}.0"
 
 MSI_OUT="${OUT_DIR}/chemdesktop_${VERSION}_${TARGET_ARCH}.msi"
 echo "==> Packaging ${MSI_OUT}"
-VERSION="${VERSION}" MSI_FILE_VERSION="${MSI_FILE_VERSION}" GOARCH="${TARGET_ARCH}" BINARY_PATH="${BIN}" \
+VERSION="${VERSION}" MSI_FILE_VERSION="${MSI_FILE_VERSION}" PKG_ARCH="${TARGET_ARCH}" BINARY_PATH="${BIN}" \
   NFPM_MSI_PFX_FILE="${NFPM_MSI_PFX_FILE:-}" \
   NFPM_MSI_TIMESTAMP_URL="${NFPM_MSI_TIMESTAMP_URL:-}" \
   run_nfpm package --config packaging/windows/nfpm.yaml --packager msi --target "${MSI_OUT}"

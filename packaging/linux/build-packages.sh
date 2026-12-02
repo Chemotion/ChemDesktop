@@ -99,7 +99,7 @@ run_nfpm() {
   if command -v nfpm >/dev/null 2>&1; then
     nfpm "$@"
   else
-    go run "github.com/goreleaser/nfpm/v2/cmd/nfpm@${NFPM_VERSION}" "$@"
+    env -u GOOS -u GOARCH go run "github.com/goreleaser/nfpm/v2/cmd/nfpm@${NFPM_VERSION}" "$@"
   fi
 }
 
@@ -128,11 +128,11 @@ for ARCH in "${ARCHS[@]}"; do
   RPM_OUT="${OUT_DIR}/chemdesktop-${VERSION}-${RELEASE}.${RPM_ARCH}.rpm"
 
   echo "==> Packaging ${DEB_OUT}"
-  VERSION="${VERSION}" RELEASE="${RELEASE}" GOARCH="${ARCH}" BINARY_PATH="${BIN}" \
+  VERSION="${VERSION}" RELEASE="${RELEASE}" PKG_ARCH="${ARCH}" BINARY_PATH="${BIN}" \
     run_nfpm package --config packaging/linux/nfpm.yaml --packager deb --target "${DEB_OUT}"
 
   echo "==> Packaging ${RPM_OUT}"
-  VERSION="${VERSION}" RELEASE="${RELEASE}" GOARCH="${ARCH}" BINARY_PATH="${BIN}" \
+  VERSION="${VERSION}" RELEASE="${RELEASE}" PKG_ARCH="${ARCH}" BINARY_PATH="${BIN}" \
     run_nfpm package --config packaging/linux/nfpm.yaml --packager rpm --target "${RPM_OUT}"
 done
 

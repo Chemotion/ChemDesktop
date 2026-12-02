@@ -1,5 +1,5 @@
 name: "chemdesktop"
-arch: "${GOARCH}"
+arch: "${PKG_ARCH}"
 platform: "linux"
 version: "${VERSION}"
 release: "${RELEASE}"
