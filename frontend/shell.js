@@ -28,11 +28,25 @@
   let activeModalAction = null;
   let customModalHandler = null;
 
-  function apiFetch(url, options = {}) {
+  // Set once the server rejects this page's session (401/429), e.g. after ChemDesktop
+  // restarted and this tab still holds the previous run's cookie. The session cannot
+  // recover without a fresh ?token= link, so the page stops calling the API instead of
+  // polling with dead credentials.
+  let sessionLost = false;
+  const SESSION_LOST_STATUSES = new Set([401, 429]);
+
+  async function apiFetch(url, options = {}) {
+    if (sessionLost) {
+      return new Response('Session expired — reopen ChemDesktop', { status: 401 });
+    }
     const opts = Object.assign({}, options);
     const headers = Object.assign({ 'X-Requested-With': 'ChemDesktop' }, opts.headers || {});
     opts.headers = headers;
-    return fetch(url, opts);
+    const resp = await fetch(url, opts);
+    if (SESSION_LOST_STATUSES.has(resp.status)) {
+      sessionLost = true;
+    }
+    return resp;
   }
 
   function svgEl(tag, attrs = {}) {
@@ -451,10 +465,8 @@
         .catch(err => {
           clientStatusText = '';
           clientStatusExpiresAt = 0;
-          if (err && err.status === 401) {
-            statusMessage.textContent = 'Session expired — reopen from ChemDesktop tray';
-          } else if (err && err.status === 429) {
-            statusMessage.textContent = 'Too many auth attempts — please wait';
+          if (err && (err.status === 401 || err.status === 429)) {
+            statusMessage.textContent = 'Session expired — reopen ChemDesktop from the tray, or run chemdesktop again';
           } else {
             statusMessage.textContent = 'Server Disconnected';
           }
@@ -781,7 +793,7 @@
       }
 
       setInterval(() => {
-        if (!document.hidden) pollStatus();
+        if (!document.hidden && !sessionLost) pollStatus();
       }, 500);
 
       document.addEventListener('visibilitychange', () => {
