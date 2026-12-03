@@ -4,6 +4,14 @@ Welcome! **ChemDesktop** is licensed under the **MIT License** ([`LICENSE`](LICE
 
 ---
 
+## Branching & Pull Request Workflow
+
+- **Feature & integration PRs**: Open all pull requests against the active release development branch (currently **`v0.2`**), not `main`.
+- **Protected `main`**: `main` requires passing CI (`ubuntu-latest`, `macos-latest`, `windows-latest`) and `CODEOWNERS` review (`@harivyasi`, `@StarmanMartin`). The active release branch is merged into `main` when ready to cut a release.
+- **Releases**: GitHub Releases are created **only** from `v*` tags pointing to commits on `main` (enforced by [`.github/workflows/release.yml`](.github/workflows/release.yml)).
+
+---
+
 ## Modular Architecture
 
 ChemDesktop compiles functional modules into a single cross-platform binary managed by `core.Host`:
