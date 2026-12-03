@@ -52,16 +52,24 @@ On headless machines without a desktop session, pass `--no-tray` or set `CHEMDES
 
 1. **Open a link.** Click a `chemotion://` link in Chemotion ELN. ChemDesktop downloads the file into a per-server folder and opens it in your editor.
 2. **Edit.** Save changes in any desktop application. ChemDesktop detects edits every few seconds via SHA-256 checksums.
-3. **Upload.** Use row actions, right-click a file, or click **Upload & Keep** / **Upload & Delete** to send changes back to Chemotion ELN.
+3. **Upload.** Click **Upload _N_ edited files** at the top (or in the tray menu), or the upload icon on a file, and choose whether to keep or delete the local copies.
+
+Each file shows one status: **Edited** or **New file** (ready to upload, with the time left on its upload link), **Unchanged**, **Uploaded** (uploaded and kept here; later changes are not uploaded), or **Link expired**. Click a file's name to open it; the ⋮ button or a right-click has the other actions. Servers and folders fold away with the arrow in front of them.
+
+### When an upload link expires
+
+ELN's upload link for a file is only valid for a while. Once it has expired, the file's changes can no longer be uploaded: the file is marked **Link expired**, a notice above the list says so, and the tray tooltip mentions it. To get your changes into ELN, open the file again from Chemotion ELN: a fresh copy with a new link is downloaded next to the old one (which stays, so nothing is lost). Copy your changes into the new copy, then upload it.
+
+The same applies when an upload fails because Chemotion ELN no longer has the file (it was deleted or replaced there) or no longer accepts its link: the message says so, and reopening the file from ELN is the way out. Other failures name ELN's answer; details are in `chemdesktop.log`.
 
 ### Custom Default Applications (e.g. OpenOffice for `.docx`)
 
-Click **Default Applications** (the wrench icon in the header) or right-click a file → **Set default application...** to map a file extension (`.docx`, `.dx`, `.mol`) to a local executable and optional arguments (`{file}` marks where the file path is inserted).
+Open **Settings → Default applications → Manage…** (also in the ⋯ menu, and on a file's ⋮ menu as **Set default application…**) to map a file extension (`.docx`, `.dx`, `.mol`) to a local executable and optional arguments (`{file}` marks where the file path is inserted).
 
-### Scan Folder & Clear All
+### Scan and clear (⋯ menu)
 
-- **Scan Folder** links new files you placed manually alongside downloaded files and prunes records for files deleted from disk.
-- **Clear All** removes all tracked local files and history.
+- **Scan download folder for new files** links new files you placed manually alongside downloaded files and prunes records for files deleted from disk.
+- **Clear all…** removes all tracked local files and history; it warns first if any file has changes not yet in ELN.
 
 ---
 
@@ -80,7 +88,7 @@ Click **Default Applications** (the wrench icon in the header) or right-click a 
 
 ## Settings Portability & Updates
 
-- **Settings (gear icon, top right)**: Switch between dark and light theme. **Copy Settings** / **Paste Settings** export and import `schemaVersion: 1` JSON containing theme, module preferences, custom file handlers, and notification polling interval — never download histories, local machine paths, or ELN tokens.
+- **Settings (gear icon, top right)**: Choose a **Light**, **Dark** or **Match system** theme (the default, which follows your operating system). **Copy Settings** / **Paste Settings** export and import `schemaVersion: 1` JSON containing theme, module preferences, custom file handlers, and notification polling interval — never download histories, local machine paths, or ELN tokens.
 - **Passive Update Indicator**: Click the header version pill (`v0.1.0`, yellow for patch updates, red for minor/major updates) to check manually or disable auto-checks (`--disable-update-check` / `CHEMDESKTOP_DISABLE_UPDATE_CHECK=1`).
 
 ---

@@ -19,7 +19,7 @@
         <button id="version-pill" class="version-pill" type="button" title="ChemDesktop version">v0.1.0</button>
       </div>
 
-      <nav class="module-nav" aria-label="ChemDesktop Modules">
+      <nav class="module-nav hidden" aria-label="ChemDesktop Modules">
         <button id="tab-locallink" class="module-tab active" type="button" data-module="locallink">
           <span>Local Files</span>
         </button>
@@ -31,11 +31,6 @@
       </nav>
 
       <div class="header-right">
-        <button id="handlers-btn" class="icon-btn" title="Default Applications (file handlers)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </button>
         <button id="settings-btn" class="icon-btn" type="button" title="Settings" aria-haspopup="dialog">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
@@ -47,43 +42,38 @@
     <!-- LocalLink Module View -->
     <main id="view-locallink" class="app-main module-view">
       <div class="files-header">
-        <h1 class="section-title">Local Files</h1>
+        <div class="files-title-group">
+          <h1 class="section-title">Local Files</h1>
+          <span id="files-summary" class="summary-chip hidden"></span>
+        </div>
         <div class="action-buttons">
-          <button id="upload-delete-btn" class="btn btn-primary" title="Upload all edited files and delete local copies">
+          <button id="upload-btn" class="btn btn-primary hidden" type="button" aria-haspopup="menu" title="Upload the edited files back to Chemotion ELN">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
-            <span>Upload &amp; Delete</span>
-          </button>
-          <button id="upload-all-btn" class="btn btn-secondary" title="Upload all edited files and keep local copies">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" stroke-linecap="round" stroke-linejoin="round"/>
+            <span id="upload-btn-label">Upload edited files</span>
+            <svg class="btn-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <polyline points="6 9 12 15 18 9" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
-            <span>Upload &amp; Keep</span>
           </button>
-          <button id="scan-folder-btn" class="btn btn-secondary" title="Scan download directory for untracked files">
+          <button id="files-more-btn" class="icon-btn" type="button" aria-haspopup="menu" title="More actions" aria-label="More actions">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>
             </svg>
-            <span>Scan Folder</span>
-          </button>
-          <button id="clear-all-btn" class="btn btn-danger" title="Clear all local downloads from database and disk">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-            <span>Clear All</span>
           </button>
         </div>
       </div>
 
-      <div class="viewport-card">
+      <div id="expired-notice" class="notice notice-danger hidden" role="status"></div>
+
+      <div id="files-viewport" class="viewport-card">
         <div id="tree-container"></div>
         <div id="empty-state" class="empty-state hidden">
           <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
-          <h3>No files available</h3>
-          <p>Start by opening Chemotion ELN files locally.</p>
+          <h3>No files yet</h3>
+          <p>In Chemotion ELN, open an attachment with the local-editing app from its <strong>third-party apps</strong> menu. The file downloads here and opens in your usual program; when you have saved your changes, upload them from here or from the tray.</p>
         </div>
       </div>
     </main>
@@ -120,7 +110,7 @@
     </main>
 
     <!-- Footer / Status Bar -->
-    <footer class="app-footer">
+    <footer id="app-footer" class="app-footer hidden">
       <div id="progress-bar-container" class="progress-bar-container hidden">
         <div class="progress-info">
           <span id="progress-text">Uploading...</span>
@@ -137,18 +127,7 @@
   </div>
 
   <!-- Custom Context Menu -->
-  <div id="context-menu" class="context-menu hidden">
-    <div class="menu-item" data-action="open-file">Open file</div>
-    <div class="menu-item" data-action="open-dir">Open containing folder</div>
-    <div class="menu-item" data-action="set-handler">Set default application...</div>
-    <div class="menu-divider"></div>
-    <div class="menu-item" data-action="upload-keep">Upload &amp; keep locally</div>
-    <div class="menu-item" data-action="upload-delete">Upload &amp; delete locally</div>
-    <div class="menu-divider"></div>
-    <div class="menu-item" data-action="duplicate">Duplicate file</div>
-    <div class="menu-divider"></div>
-    <div class="menu-item danger" data-action="delete">Delete file locally</div>
-  </div>
+  <div id="context-menu" class="context-menu hidden" role="menu"></div>
 
   <!-- Modal for confirmation and portable settings JSON -->
   <div id="modal-container" class="modal-container hidden">
@@ -169,16 +148,16 @@
     <div class="modal-box">
       <h3 id="settings-modal-title">Settings</h3>
       <div class="settings-row">
-        <span class="settings-label">Theme</span>
-        <button id="theme-btn" class="btn btn-secondary" type="button" title="Toggle between dark and light theme">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
-          </svg>
-          <span id="theme-btn-label">Switch to Light</span>
-        </button>
+        <span class="settings-label" id="theme-label">Theme</span>
+        <div id="theme-choice" class="segmented" role="radiogroup" aria-labelledby="theme-label">
+          <button type="button" role="radio" data-theme-mode="light" aria-checked="false">Light</button>
+          <button type="button" role="radio" data-theme-mode="dark" aria-checked="false">Dark</button>
+          <button type="button" role="radio" data-theme-mode="system" aria-checked="false" title="Follow your operating system's light or dark setting">Match system</button>
+        </div>
       </div>
+      <div id="settings-sections"></div>
       <div class="settings-divider"></div>
-      <p>Move your settings to another ChemDesktop: theme, enabled modules, default applications and notification poll interval, as JSON. Machine paths and ELN tokens are never included.</p>
+      <p>Move your settings to another ChemDesktop: theme, default applications and module settings, as JSON. Machine paths and ELN tokens are never included.</p>
       <div class="settings-actions">
         <button id="export-btn" class="btn btn-secondary" type="button" title="Copy portable settings to clipboard (JSON)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -262,7 +241,8 @@
   <div id="login-gate" class="modal-container login-gate hidden" role="dialog" aria-modal="true" aria-labelledby="login-gate-title">
     <form id="login-gate-form" class="modal-box" autocomplete="off">
       <h3 id="login-gate-title">Log In to ChemDesktop</h3>
-      <p>Enter the four-word access token. ChemDesktop prints it in the terminal it was started from, and <code>chemdesktop status</code> shows it. Opening ChemDesktop from the tray or running <code>chemdesktop</code> again logs you in directly.</p>
+      <p>The quickest way in: open ChemDesktop from its <strong>tray icon</strong>, or start ChemDesktop again. Either logs this browser in for you.</p>
+      <p>Or enter the four-word access token. It changes each time ChemDesktop starts, and is saved in the file <code>session.token</code> in <code id="login-gate-token-dir">ChemDesktop's settings folder</code>. A terminal start also prints it.</p>
       <input type="text" id="login-gate-input" placeholder="word-word-word-word" autocapitalize="off" spellcheck="false" aria-label="Access token" />
       <p id="login-gate-error" class="modal-error hidden" role="alert"></p>
       <div class="modal-actions">

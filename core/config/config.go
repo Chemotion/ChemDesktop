@@ -745,8 +745,18 @@ func NormalizeExtension(ext string) (string, error) {
 }
 
 // ValidateExecutable validates an executable path or command name and resolves it.
+// UnquotePath trims whitespace and one pair of matching surrounding quotes,
+// as Windows "Copy as path" (Ctrl+Shift+C) adds them.
+func UnquotePath(p string) string {
+	p = strings.TrimSpace(p)
+	if len(p) >= 2 && (p[0] == '"' || p[0] == '\'') && p[len(p)-1] == p[0] {
+		p = strings.TrimSpace(p[1 : len(p)-1])
+	}
+	return p
+}
+
 func ValidateExecutable(execPath string) (string, error) {
-	execPath = strings.TrimSpace(execPath)
+	execPath = UnquotePath(execPath)
 	if execPath == "" {
 		return "", errors.New("executable path cannot be empty")
 	}
@@ -1234,11 +1244,48 @@ func DeleteNotificationProfile(profileID string) error {
 	return saveConfigLocked(cfg)
 }
 
+// Theme modes stored in config.json. An unset theme follows the system.
+const (
+	ThemeDark   = "dark"
+	ThemeLight  = "light"
+	ThemeSystem = "system"
+)
+
 func normalizedThemeString(theme string) string {
-	if strings.EqualFold(strings.TrimSpace(theme), "dark") {
-		return "dark"
+	switch strings.ToLower(strings.TrimSpace(theme)) {
+	case ThemeDark:
+		return ThemeDark
+	case ThemeLight:
+		return ThemeLight
+	default:
+		return ThemeSystem
 	}
-	return "light"
+}
+
+// LoadThemeMode returns "dark", "light" or "system" (the default: follow the
+// operating system's light or dark setting).
+func LoadThemeMode() string {
+	configLock.Lock()
+	defer configLock.Unlock()
+	return normalizedThemeString(loadConfigLocked().Theme)
+}
+
+// SaveThemeMode stores "dark", "light" or "system" in config.json.
+func SaveThemeMode(mode string) error {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	switch mode {
+	case ThemeDark, ThemeLight, ThemeSystem:
+	default:
+		return fmt.Errorf("invalid theme %q", mode)
+	}
+	configLock.Lock()
+	defer configLock.Unlock()
+	cfg, err := loadConfigLockedStrict()
+	if err != nil {
+		return fmt.Errorf("refusing to overwrite unreadable config.json: %w", err)
+	}
+	cfg.Theme = mode
+	return saveConfigLocked(cfg)
 }
 
 // SaveCurrentTheme saves the theme choice ("dark"/"light") to config.json.
@@ -1301,7 +1348,7 @@ func ImportPortableSettings(in PortableSettings) (SettingsImportResult, error) {
 
 	theme := strings.ToLower(strings.TrimSpace(in.Theme))
 	switch theme {
-	case "", "dark", "light":
+	case "", ThemeDark, ThemeLight, ThemeSystem:
 	default:
 		return SettingsImportResult{}, fmt.Errorf("invalid theme %q", in.Theme)
 	}

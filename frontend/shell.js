@@ -97,7 +97,14 @@
       'stroke-linejoin': 'round'
     });
 
-    if (iconType === 'folder') {
+    if (iconType === 'chevron') {
+      svg.appendChild(svgEl('polyline', { points: '9 6 15 12 9 18' }));
+    } else if (iconType === 'server') {
+      svg.appendChild(svgEl('rect', { x: '2', y: '3', width: '20', height: '8', rx: '2', ry: '2' }));
+      svg.appendChild(svgEl('rect', { x: '2', y: '13', width: '20', height: '8', rx: '2', ry: '2' }));
+      svg.appendChild(svgEl('line', { x1: '6', y1: '7', x2: '6.01', y2: '7' }));
+      svg.appendChild(svgEl('line', { x1: '6', y1: '17', x2: '6.01', y2: '17' }));
+    } else if (iconType === 'folder') {
       svg.appendChild(svgEl('path', { d: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z' }));
     } else if (iconType === 'folder-open') {
       svg.appendChild(svgEl('path', { d: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z' }));
@@ -268,6 +275,13 @@
       if (tab) tab.classList.toggle('hidden', !isModuleEnabled(m.id));
     });
 
+    // A tab bar with a single tab is noise: show it only when there is a choice.
+    const nav = document.querySelector('.module-nav');
+    if (nav) {
+      const visibleTabs = nav.querySelectorAll('.module-tab:not(.hidden)').length;
+      nav.classList.toggle('hidden', visibleTabs <= 1);
+    }
+
     if (!hashAppliedOnBoot) {
       hashAppliedOnBoot = true;
       const hashMod = parseModuleHash(window.location.hash);
@@ -284,9 +298,105 @@
     }
   }
 
+  // showMenu opens the shared pop-up menu at (x, y) with items
+  // [{ label, onSelect, danger, disabled, title }] and the string 'divider'.
+  // A click outside, Escape, or choosing an item closes it.
+  function showMenu(x, y, items) {
+    const menu = document.getElementById('context-menu');
+    if (!menu) return;
+    const fragment = document.createDocumentFragment();
+    (items || []).forEach(item => {
+      if (item === 'divider') {
+        const d = document.createElement('div');
+        d.className = 'menu-divider';
+        fragment.appendChild(d);
+        return;
+      }
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'menu-item' + (item.danger ? ' danger' : '');
+      el.setAttribute('role', 'menuitem');
+      el.textContent = item.label;
+      if (item.title) el.title = item.title;
+      el.disabled = Boolean(item.disabled);
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        hideMenu();
+        if (!item.disabled && typeof item.onSelect === 'function') item.onSelect();
+      });
+      fragment.appendChild(el);
+    });
+    menu.replaceChildren(fragment);
+    menu.style.left = x + 'px';
+    menu.style.top = y + 'px';
+    menu.classList.remove('hidden');
+    const rect = menu.getBoundingClientRect();
+    const margin = 8;
+    const maxX = Math.max(margin, window.innerWidth - rect.width - margin);
+    const maxY = Math.max(margin, window.innerHeight - rect.height - margin);
+    menu.style.left = Math.max(margin, Math.min(x, maxX)) + 'px';
+    menu.style.top = Math.max(margin, Math.min(y, maxY)) + 'px';
+    const first = menu.querySelector('.menu-item:not(:disabled)');
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  // showMenuBelow opens the menu under anchor, right-aligned with it.
+  function showMenuBelow(anchor, items) {
+    const rect = anchor.getBoundingClientRect();
+    showMenu(rect.right, rect.bottom + 6, items);
+    const menu = document.getElementById('context-menu');
+    if (menu) {
+      const w = menu.getBoundingClientRect().width;
+      menu.style.left = Math.max(8, rect.right - w) + 'px';
+    }
+  }
+
+  function hideMenu() {
+    const menu = document.getElementById('context-menu');
+    if (menu) menu.classList.add('hidden');
+  }
+
+  // addSettingsRow lets a module add a row to the Settings dialog: a label, a
+  // short description and a button. Returns the button.
+  function addSettingsRow({ label, description, buttonText, onClick }) {
+    const host = document.getElementById('settings-sections');
+    if (!host) return null;
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    const text = document.createElement('div');
+    text.className = 'settings-text';
+    const l = document.createElement('span');
+    l.className = 'settings-label';
+    l.textContent = label;
+    text.appendChild(l);
+    if (description) {
+      const d = document.createElement('span');
+      d.className = 'settings-description';
+      d.textContent = description;
+      text.appendChild(d);
+    }
+    row.appendChild(text);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-secondary';
+    btn.textContent = buttonText;
+    btn.addEventListener('click', () => {
+      const modal = document.getElementById('settings-modal');
+      if (modal) modal.classList.add('hidden');
+      onClick();
+    });
+    row.appendChild(btn);
+    host.appendChild(row);
+    return btn;
+  }
+
   const shellAPI = {
     apiFetch,
     createSvg,
+    showMenu,
+    showMenuBelow,
+    hideMenu,
+    addSettingsRow,
     registerModule,
     isModuleEnabled,
     switchTab,
@@ -302,8 +412,8 @@
   root.ChemDesktopShell = shellAPI;
 
   document.addEventListener('DOMContentLoaded', () => {
-    const themeBtn = document.getElementById('theme-btn');
-    const themeBtnLabel = document.getElementById('theme-btn-label');
+    const themeChoice = document.getElementById('theme-choice');
+    const appFooter = document.getElementById('app-footer');
     const exportBtn = document.getElementById('export-btn');
     const importBtn = document.getElementById('import-btn');
     const settingsBtn = document.getElementById('settings-btn');
@@ -341,11 +451,39 @@
     const updateCheckBtn = document.getElementById('update-check-btn');
     const updateCloseBtn = document.getElementById('update-close-btn');
 
+    // Theme: "light", "dark" or "system" (follow the OS, live).
+    const prefersLight = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+    let themeMode = 'system';
+    function applyTheme(mode) {
+      themeMode = ['light', 'dark', 'system'].includes(mode) ? mode : 'system';
+      const light = themeMode === 'light' || (themeMode === 'system' && Boolean(prefersLight && prefersLight.matches));
+      document.body.classList.toggle('light', light);
+      if (themeChoice) {
+        themeChoice.querySelectorAll('[data-theme-mode]').forEach(b => {
+          b.setAttribute('aria-checked', String(b.dataset.themeMode === themeMode));
+        });
+      }
+    }
+    if (prefersLight && typeof prefersLight.addEventListener === 'function') {
+      prefersLight.addEventListener('change', () => { if (themeMode === 'system') applyTheme('system'); });
+    }
+    applyTheme('system'); // until the first status arrives: no light/dark flash
+
+    // The footer shows only while there is something to say: a running task, or
+    // a message other than the idle "Ready".
+    function syncFooter() {
+      if (!appFooter) return;
+      const text = (statusMessage.textContent || '').trim();
+      const busy = !progressBarContainer.classList.contains('hidden');
+      appFooter.classList.toggle('hidden', !busy && (text === '' || text === 'Ready'));
+    }
+
     function setClientStatus(msg) {
       clientStatusText = msg;
       clientStatusExpiresAt = Date.now() + 10000;
       clientStatusBaseSeq = lastServerStatusSeq;
       statusMessage.textContent = msg;
+      syncFooter();
     }
 
     async function runAction(url, options = { method: 'POST' }, fallbackMsg = 'Request failed') {
@@ -442,8 +580,7 @@
       renderVersionPill(latestAppVersion, latestUpdateInfo);
       applyModuleAvailability(data.modules);
 
-      document.body.classList.toggle('light', !data.theme);
-      if (themeBtnLabel) themeBtnLabel.textContent = data.theme ? 'Switch to Light' : 'Switch to Dark';
+      applyTheme(data.themeMode || (data.theme ? 'dark' : 'light'));
 
       isServerProcessing = Boolean(data.isProcessing);
 
@@ -469,6 +606,7 @@
       } else {
         progressBarContainer.classList.add('hidden');
       }
+      syncFooter();
 
       const revisionChanged = typeof data.revision === 'number' && data.revision !== lastRevision;
       if (revisionChanged) {
@@ -503,8 +641,9 @@
           if (err && (err.status === 401 || err.status === 429)) {
             statusMessage.textContent = 'Not logged in';
           } else {
-            statusMessage.textContent = 'Server Disconnected';
+            statusMessage.textContent = 'ChemDesktop is not reachable. Is it still running?';
           }
+          syncFooter();
         });
     }
 
@@ -528,13 +667,16 @@
       }
     });
 
-    if (themeBtn) {
-      themeBtn.addEventListener('click', async () => {
-        const isDarkNow = !document.body.classList.contains('light');
+    if (themeChoice) {
+      themeChoice.addEventListener('click', async (e) => {
+        const btn = e.target.closest('[data-theme-mode]');
+        if (!btn) return;
+        const mode = btn.dataset.themeMode;
+        applyTheme(mode); // at once; the server confirms on the next status poll
         const ok = await runAction('/api/core/theme', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ isDark: !isDarkNow })
+          body: JSON.stringify({ mode })
         }, 'Failed to update theme');
         if (ok) pollStatus();
       });
@@ -550,7 +692,8 @@
       if (!settingsModal) return;
       setSettingsFeedback('');
       settingsModal.classList.remove('hidden');
-      if (exportBtn) exportBtn.focus();
+      const current = themeChoice && themeChoice.querySelector('[aria-checked="true"]');
+      if (current) current.focus(); else if (exportBtn) exportBtn.focus();
     }
 
     function closeSettingsModal() {
@@ -558,6 +701,15 @@
       setSettingsFeedback('');
       settingsModal.classList.add('hidden');
     }
+
+    document.addEventListener('click', (e) => {
+      const menu = document.getElementById('context-menu');
+      if (menu && !menu.contains(e.target)) hideMenu();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') hideMenu();
+    });
+    window.addEventListener('blur', hideMenu);
 
     if (settingsBtn) settingsBtn.addEventListener('click', openSettingsModal);
     if (settingsCloseBtn) settingsCloseBtn.addEventListener('click', closeSettingsModal);
@@ -808,6 +960,15 @@
 
     function syncLoginGateSubmit() {
       loginGateSubmit.disabled = !normalizeAccessToken(loginGateInput.value);
+    }
+
+    // Where session.token lives (os.UserConfigDir()/ChemDesktop), for this OS.
+    const tokenDirEl = document.getElementById('login-gate-token-dir');
+    if (tokenDirEl) {
+      const platform = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '').toLowerCase();
+      if (platform.startsWith('win')) tokenDirEl.textContent = '%APPDATA%\\ChemDesktop';
+      else if (platform.startsWith('mac')) tokenDirEl.textContent = '~/Library/Application Support/ChemDesktop';
+      else tokenDirEl.textContent = '~/.config/ChemDesktop';
     }
 
     function openLoginGate() {

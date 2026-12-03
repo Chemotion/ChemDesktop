@@ -163,3 +163,50 @@ test('normalizeAccessToken forgives spaces, underscores, capitals and padding', 
   assert.equal(helpers.normalizeAccessToken('   '), '');
   assert.equal(helpers.normalizeAccessToken(undefined), '');
 });
+
+test('formatElnPath turns ELN paths into readable crumbs', () => {
+  assert.equal(helpers.formatElnPath('sample/203247/analysis/1288451/dataset/1288452'),
+    'Sample 203247 › Analysis 1288451 › Dataset 1288452');
+  assert.equal(helpers.formatElnPath('/reports//2024/'), 'Reports 2024');
+  assert.equal(helpers.formatElnPath('misc/notes'), 'Misc › Notes');
+  assert.equal(helpers.formatElnPath(''), '');
+  assert.equal(helpers.formatElnPath(null), '');
+});
+
+test('displayOrigin drops the scheme and trailing slash', () => {
+  assert.equal(helpers.displayOrigin('https://eln.example.org/'), 'eln.example.org');
+  assert.equal(helpers.displayOrigin('http://127.0.0.1:3000'), '127.0.0.1:3000');
+  assert.equal(helpers.displayOrigin(''), 'Unknown ELN');
+});
+
+test('fileStatus gives one status per file and refuses expired uploads', () => {
+  const now = 1_000_000;
+  assert.equal(helpers.fileStatus({ IsEdited: true, Exp: now + 60 }, now).key, 'edited');
+  assert.equal(helpers.fileStatus({ IsEdited: true, Exp: now + 60 }, now).uploadable, true);
+  const expired = helpers.fileStatus({ IsEdited: true, Exp: now - 1 }, now);
+  assert.equal(expired.key, 'expired');
+  assert.equal(expired.uploadable, false);
+  assert.match(expired.title, /open the file again from Chemotion ELN/i);
+  assert.equal(helpers.fileStatus({ IsCreated: true, Exp: 0 }, now).key, 'new');
+  assert.equal(helpers.fileStatus({ IsEdited: true, IsKept: true }, now).key, 'kept');
+  assert.equal(helpers.fileStatus({ Exp: now - 1 }, now).key, 'unchanged');
+});
+
+test('countUploads counts ready and expired files across groups', () => {
+  const now = 1_000_000;
+  const groups = [
+    { origin: 'a', files: [{ IsEdited: true, Exp: now + 5 }], folders: [
+      { name: 'x', files: [{ IsEdited: true, Exp: now - 5 }, { IsCreated: true }, {}] }
+    ] },
+    { origin: 'b', files: null, folders: null }
+  ];
+  assert.deepEqual(helpers.countUploads(groups, now), { total: 4, ready: 2, expired: 1 });
+  assert.deepEqual(helpers.countUploads(null, now), { total: 0, ready: 0, expired: 0 });
+});
+
+test('unquotePath strips the quotes Windows "Copy as path" adds', () => {
+  assert.equal(helpers.unquotePath('"C:\\Program Files\\x.exe"'), 'C:\\Program Files\\x.exe');
+  assert.equal(helpers.unquotePath('  "/usr/bin/x"  '), '/usr/bin/x');
+  assert.equal(helpers.unquotePath('/usr/bin/x'), '/usr/bin/x');
+  assert.equal(helpers.unquotePath('"unbalanced'), '"unbalanced');
+});

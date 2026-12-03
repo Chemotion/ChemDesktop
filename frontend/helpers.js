@@ -80,6 +80,17 @@
     };
   }
 
+  // Windows "Copy as path" (Ctrl+Shift+C) wraps the path in double quotes;
+  // strip one matching pair of surrounding quotes (and whitespace).
+  function unquotePath(str) {
+    if (typeof str !== 'string') return '';
+    let s = str.trim();
+    if (s.length >= 2 && (s[0] === '"' || s[0] === "'") && s[s.length - 1] === s[0]) {
+      s = s.slice(1, -1).trim();
+    }
+    return s;
+  }
+
   function parseArgsString(str) {
     const args = [];
     const input = (str || '').trim();
@@ -284,6 +295,78 @@
     return `${Math.floor(diffSec / 86400)}d ago`;
   }
 
+  // "sample/203247/analysis/1288451/dataset/1288452" -> "Sample 203247 › Analysis
+  // 1288451 › Dataset 1288452". A word followed by a number becomes one crumb;
+  // anything else is kept as its own crumb, capitalised.
+  function formatElnPath(path) {
+    if (typeof path !== 'string') return '';
+    const parts = path.split('/').map(s => s.trim()).filter(Boolean);
+    const crumbs = [];
+    for (let i = 0; i < parts.length; i++) {
+      const word = parts[i];
+      const cap = /^[a-z]/.test(word) ? word[0].toUpperCase() + word.slice(1) : word;
+      if (!/^\d+$/.test(word) && i + 1 < parts.length && /^\d+$/.test(parts[i + 1])) {
+        crumbs.push(`${cap} ${parts[i + 1]}`);
+        i++;
+      } else {
+        crumbs.push(cap);
+      }
+    }
+    return crumbs.join(' › ');
+  }
+
+  // "https://eln.example.org/" -> "eln.example.org" (scheme and trailing slash dropped).
+  function displayOrigin(origin) {
+    if (typeof origin !== 'string' || !origin.trim()) return 'Unknown ELN';
+    return origin.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/+$/, '');
+  }
+
+  function linkExpired(file, nowSec) {
+    return Boolean(file && file.Exp > 0 && file.Exp <= nowSec);
+  }
+
+  // One plain status per file. uploadable: an upload would send it now.
+  function fileStatus(file, nowSec = Math.floor(Date.now() / 1000)) {
+    const f = file || {};
+    const changed = Boolean(f.IsEdited || f.IsCreated);
+    if (f.IsKept) {
+      return { key: 'kept', label: 'Uploaded', className: 'status-muted', uploadable: false,
+        title: 'Uploaded and kept here. Later changes to this copy are not uploaded.' };
+    }
+    if (changed && linkExpired(f, nowSec)) {
+      const when = new Date(f.Exp * 1000).toLocaleString();
+      return { key: 'expired', label: 'Link expired', className: 'status-danger', uploadable: false,
+        title: `Your changes cannot be uploaded: the upload link expired on ${when}. ` +
+          'Open the file again from Chemotion ELN to get a new copy with a new link (this copy stays here), ' +
+          'then copy your changes into the new copy.' };
+    }
+    if (f.IsCreated) {
+      return { key: 'new', label: 'New file', className: 'status-new', uploadable: true,
+        title: 'Added to this folder after the download. Uploading sends it to Chemotion ELN.' };
+    }
+    if (f.IsEdited) {
+      return { key: 'edited', label: 'Edited', className: 'status-edited', uploadable: true,
+        title: 'Changed since the download and ready to upload.' };
+    }
+    return { key: 'unchanged', label: 'Unchanged', className: 'status-muted', uploadable: false,
+      title: 'Not changed since the download.' };
+  }
+
+  // Counts over a GroupDownloads payload: files, ready to upload, edited but expired.
+  function countUploads(groups, nowSec = Math.floor(Date.now() / 1000)) {
+    const out = { total: 0, ready: 0, expired: 0 };
+    (Array.isArray(groups) ? groups : []).forEach(g => {
+      const lists = [g && g.files].concat(((g && g.folders) || []).map(f => f && f.files));
+      lists.forEach(list => (Array.isArray(list) ? list : []).forEach(file => {
+        out.total++;
+        const st = fileStatus(file, nowSec);
+        if (st.uploadable) out.ready++;
+        if (st.key === 'expired') out.expired++;
+      }));
+    });
+    return out;
+  }
+
   function parseModuleHash(hash) {
     if (typeof hash !== 'string') return '';
     const cleaned = hash.trim().replace(/^#/, '').toLowerCase();
@@ -295,6 +378,7 @@
     getFileIconInfo,
     computeExpirationBadge,
     parseArgsString,
+    unquotePath,
     formatArgsString,
     unwrapHandlersResponse,
     extractTokenFromSearch,
@@ -303,7 +387,11 @@
     formatUnreadBadge,
     summarizeProfileStatus,
     formatRelativeTime,
-    parseModuleHash
+    parseModuleHash,
+    formatElnPath,
+    displayOrigin,
+    fileStatus,
+    countUploads
   };
 
   root.ChemDesktopHelpers = exported;

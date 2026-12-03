@@ -644,6 +644,7 @@ func (h *Host) handleCoreStatus(w http.ResponseWriter, r *http.Request) {
 		"version":      snap.AppVersion,
 		"appVersion":   snap.AppVersion,
 		"theme":        config.LoadCurrentTheme(),
+		"themeMode":    config.LoadThemeMode(),
 		"statusText":   snap.StatusText,
 		"progressPct":  snap.ProgressPct,
 		"progressText": snap.ProgressText,
@@ -661,16 +662,25 @@ func (h *Host) handleCoreTheme(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]bool{"isDark": config.LoadCurrentTheme()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"isDark": config.LoadCurrentTheme(), "mode": config.LoadThemeMode()})
 	case http.MethodPost:
+		// {"mode": "dark"|"light"|"system"}; the older {"isDark": bool} still works.
 		var body struct {
-			IsDark bool `json:"isDark"`
+			IsDark *bool  `json:"isDark"`
+			Mode   string `json:"mode"`
 		}
 		if err := DecodeJSONBody(r, &body, false); err != nil {
 			http.Error(w, "Bad request", http.StatusBadRequest)
 			return
 		}
-		config.SaveCurrentTheme(body.IsDark)
+		mode := body.Mode
+		if mode == "" && body.IsDark != nil {
+			mode = map[bool]string{true: config.ThemeDark, false: config.ThemeLight}[*body.IsDark]
+		}
+		if err := config.SaveThemeMode(mode); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	default:
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)

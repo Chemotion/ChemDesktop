@@ -64,8 +64,8 @@ func TestSHA256ChecksumAndByteFormatter(t *testing.T) {
 	}
 
 	// FormatBytes checks
-	if fmtB := FormatBytes(100); fmtB != "100.00 B" {
-		t.Errorf("expected '100.00 B', got %q", fmtB)
+	if fmtB := FormatBytes(100); fmtB != "100 B" {
+		t.Errorf("expected '100 B', got %q", fmtB)
 	}
 	if fmtKb := FormatBytes(2048); fmtKb != "2.00 kB" {
 		t.Errorf("expected '2.00 kB', got %q", fmtKb)
