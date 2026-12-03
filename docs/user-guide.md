@@ -3,9 +3,9 @@
 **ChemDesktop** is your modular desktop companion for **Chemotion ELN**. It gives you a simple local web dashboard and system tray menu with two built-in modules:
 
 1. **Local Files** — Open files from a Chemotion ELN server in your desktop applications, track local edits automatically, and upload changes back.
-2. **Notifications** — Pair one or more Chemotion ELN instances to receive reliable desktop notifications even while browser tabs are closed. _Not available yet: this module is off until Chemotion ELN supports it (see [roadmap](roadmap.md))._
+2. **Notifications** — Pair one or more Chemotion ELN instances to receive reliable desktop notifications even while browser tabs are closed. _Not available yet: this module is off until Chemotion ELN supports it._
 
-For installation and protocol-handler setup, see the [README](../README.md). For architecture and contribution details, see the [Contributing Guide](../CONTRIBUTING.md).
+To install, update or remove ChemDesktop, see the [Installation Guide](installation.md). For architecture and contribution details, see the [Contributing Guide](../CONTRIBUTING.md).
 
 ---
 
@@ -75,7 +75,7 @@ Open **Settings → Default applications → Manage…** (also in the ⋯ menu, 
 
 ## Notifications Module
 
-> **Not available yet.** This module is off by default because Chemotion ELN does not yet provide the pairing page and feed it needs. See [roadmap](roadmap.md) for what is missing and how to switch it on for testing.
+> **Not available yet.** This module is off by default because Chemotion ELN does not yet provide the pairing page and feed it needs.
 
 1. Switch to the **Notifications** tab in ChemDesktop or click a **Connect to ChemDesktop** (`chemotion://notifications/pair`) link in your Chemotion ELN.
 2. ChemDesktop stores the ELN access token securely inside `secrets.json` (`0600`) and polls your paired ELN(s) over HTTPS at a configurable interval (default 45s).
@@ -89,7 +89,7 @@ Open **Settings → Default applications → Manage…** (also in the ⋯ menu, 
 ## Settings Portability & Updates
 
 - **Settings (gear icon, top right)**: Choose a **Light**, **Dark** or **Match system** theme (the default, which follows your operating system). **Copy Settings** / **Paste Settings** export and import `schemaVersion: 1` JSON containing theme, module preferences, custom file handlers, and notification polling interval — never download histories, local machine paths, or ELN tokens.
-- **Passive Update Indicator**: Click the header version pill (`v0.1.0`, yellow for patch updates, red for minor/major updates) to check manually or disable auto-checks (`--disable-update-check` / `CHEMDESKTOP_DISABLE_UPDATE_CHECK=1`).
+- **Passive Update Indicator**: Click the header version pill (for example `v0.2.0`, yellow for patch updates, red for minor/major updates) to check manually or disable auto-checks (`--disable-update-check` / `CHEMDESKTOP_DISABLE_UPDATE_CHECK=1`).
 
 ---
 

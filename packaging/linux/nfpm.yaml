@@ -5,7 +5,7 @@ version: "${VERSION}"
 release: "${RELEASE}"
 section: "science"
 priority: "optional"
-maintainer: "Chemotion / SCC KIT <mekky@kit.edu>"
+maintainer: "Chemotion / KIT <mekky@kit.edu>"
 description: |
   ChemDesktop modular desktop companion for Chemotion ELN
   Provides local file editing/sync (LocalLink) and durable HTTPS

@@ -22,7 +22,7 @@
   let clientStatusExpiresAt = 0;
   let clientStatusBaseSeq = null;
   let isServerProcessing = false;
-  let latestAppVersion = '0.1.0';
+  let latestAppVersion = '0.2.0';
   let latestUpdateInfo = null;
   let currentReleaseUrl = '';
   let currentUpdateDisabled = false;

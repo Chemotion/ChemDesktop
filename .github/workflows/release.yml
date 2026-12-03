@@ -9,7 +9,7 @@ on:
       version:
         description: 'Version number for release (without leading v)'
         required: true
-        default: '0.1.0'
+        default: '0.2.0'
       allow_unsigned:
         description: 'Allow publishing unsigned v1.0.0+ release (ignored for pre-1.0 versions, which always publish)'
         required: false

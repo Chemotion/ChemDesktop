@@ -43,7 +43,7 @@ func NewRootCommand(cfg HostConfig, registerModules func(*Host) error) (*cobra.C
 	cobra.MousetrapHelpText = ""
 
 	if strings.TrimSpace(cfg.Version) == "" {
-		cfg.Version = "0.1.0"
+		cfg.Version = "0.2.0"
 	}
 	if strings.TrimSpace(cfg.Port) == "" {
 		cfg.Port = DefaultPort

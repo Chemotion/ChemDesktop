@@ -21,7 +21,7 @@ var frontendFS embed.FS
 var assetsFS embed.FS
 
 // appVersion is overridden at build time via -ldflags "-X main.appVersion=...".
-var appVersion = "0.1.0"
+var appVersion = "0.2.0"
 
 func main() {
 	// Windows GUI builds: print to the console chemdesktop.exe was started from.
