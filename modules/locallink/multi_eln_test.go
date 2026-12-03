@@ -110,6 +110,10 @@ func TestFilesFromMultipleELNs(t *testing.T) {
 		}
 	}
 	list := waitForDownloads(t, 2)
+	// The downloads are recorded before their goroutines release the transfer
+	// lock; an upload started in between gets 409 "Another transfer is already
+	// in progress" (seen on slow Windows runners).
+	mod.wg.Wait()
 
 	byOrigin := map[string]db.DownloadModel{}
 	for _, d := range list {

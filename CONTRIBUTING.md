@@ -9,6 +9,7 @@ Welcome! **ChemDesktop** is licensed under the **MIT License** ([`LICENSE`](LICE
 - **Feature & integration PRs**: Open all pull requests against the active release development branch (currently **`v0.2`**), not `main`.
 - **Protected `main`**: `main` requires passing CI (`ubuntu-latest`, `macos-latest`, `windows-latest`) and `CODEOWNERS` review (`@harivyasi`, `@StarmanMartin`). The active release branch is merged into `main` when ready to cut a release.
 - **Releases**: GitHub Releases are created **only** from `v*` tags pointing to commits on `main` (enforced by [`.github/workflows/release.yml`](.github/workflows/release.yml)).
+- **Before every release**, upgrade fully on the release branch: Go in `go.mod` to the latest patch release, all dependencies (`go get -u ./...` then `go mod tidy`) and the GitHub Actions used in the workflows. Then `govulncheck ./...` must report no vulnerabilities affecting the code, and the full test suite must pass.
 
 ---
 
