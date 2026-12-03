@@ -150,6 +150,13 @@
     return (params.get('token') || '').trim();
   }
 
+  // Mirrors core.normalizeAccessToken: forgive spaces/underscores instead of dashes,
+  // capitals and surrounding whitespace when the access token is typed by hand.
+  function normalizeAccessToken(raw) {
+    if (typeof raw !== 'string') return '';
+    return raw.trim().toLowerCase().split(/[-\s_]+/).filter(Boolean).join('-');
+  }
+
   const DEFAULT_RELEASES_URL = 'https://github.com/Chemotion/ChemDesktop/releases/latest';
 
   function sanitizeReleaseUrl(raw) {
@@ -291,6 +298,7 @@
     formatArgsString,
     unwrapHandlersResponse,
     extractTokenFromSearch,
+    normalizeAccessToken,
     computeVersionPillState,
     formatUnreadBadge,
     summarizeProfileStatus,

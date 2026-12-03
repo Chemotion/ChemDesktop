@@ -257,6 +257,19 @@
     </div>
   </div>
 
+  <!-- Login gate: shown when this tab has no valid session (app restarted, link without token) -->
+  <div id="login-gate" class="modal-container login-gate hidden" role="dialog" aria-modal="true" aria-labelledby="login-gate-title">
+    <form id="login-gate-form" class="modal-box" autocomplete="off">
+      <h3 id="login-gate-title">Log In to ChemDesktop</h3>
+      <p>Enter the four-word access token. ChemDesktop prints it in the terminal it was started from, and <code>chemdesktop status</code> shows it. Opening ChemDesktop from the tray or running <code>chemdesktop</code> again logs you in directly.</p>
+      <input type="text" id="login-gate-input" placeholder="word-word-word-word" autocapitalize="off" spellcheck="false" aria-label="Access token" />
+      <p id="login-gate-error" class="modal-error hidden" role="alert"></p>
+      <div class="modal-actions">
+        <button id="login-gate-submit" class="btn btn-primary" type="submit" disabled>Log In</button>
+      </div>
+    </form>
+  </div>
+
   <script src="helpers.js"></script>
   <script src="shell.js"></script>
   <script src="modules/locallink.js"></script>

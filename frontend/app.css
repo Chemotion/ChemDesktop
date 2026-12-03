@@ -717,6 +717,17 @@ body.light .time-badge.time-expired {
   transform: none;
 }
 
+/* Login gate sits above every other modal and hides the app behind it. */
+.modal-container.login-gate {
+  z-index: 3000;
+  background: rgba(10, 12, 18, 0.92);
+  backdrop-filter: grayscale(1) blur(3px);
+}
+
+.login-gate input {
+  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+}
+
 .settings-row {
   display: flex;
   align-items: center;

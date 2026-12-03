@@ -5,6 +5,7 @@
 
   const {
     extractTokenFromSearch,
+    normalizeAccessToken,
     computeVersionPillState,
     parseModuleHash
   } = root.ChemDesktopHelpers;
@@ -29,24 +30,53 @@
   let customModalHandler = null;
 
   // Set once the server rejects this page's session (401/429), e.g. after ChemDesktop
-  // restarted and this tab still holds the previous run's cookie. The session cannot
-  // recover without a fresh ?token= link, so the page stops calling the API instead of
-  // polling with dead credentials.
+  // restarted and this tab still holds the previous run's cookie. Until the user logs
+  // in again through the login gate, the page stops calling the API instead of polling
+  // with dead credentials (which would only feed the server's auth lockout).
   let sessionLost = false;
+  let onSessionLost = () => {};
   const SESSION_LOST_STATUSES = new Set([401, 429]);
+  const AUTH_EXCHANGE_URL = '/api/core/auth/exchange';
 
   async function apiFetch(url, options = {}) {
-    if (sessionLost) {
-      return new Response('Session expired — reopen ChemDesktop', { status: 401 });
+    if (sessionLost && url !== AUTH_EXCHANGE_URL) {
+      return new Response('Not logged in', { status: 401 });
     }
     const opts = Object.assign({}, options);
     const headers = Object.assign({ 'X-Requested-With': 'ChemDesktop' }, opts.headers || {});
     opts.headers = headers;
     const resp = await fetch(url, opts);
-    if (SESSION_LOST_STATUSES.has(resp.status)) {
+    if (url !== AUTH_EXCHANGE_URL && SESSION_LOST_STATUSES.has(resp.status) && !sessionLost) {
       sessionLost = true;
+      onSessionLost(resp.status === 429 ? retryAfterSeconds(resp) : 0);
     }
     return resp;
+  }
+
+  function retryAfterSeconds(resp) {
+    return Number(resp.headers.get('Retry-After')) || 30;
+  }
+
+  // Exchanges an access token for the session cookie. Returns 'ok', 'invalid',
+  // 'locked' (with retryAfter seconds) or 'offline'.
+  async function exchangeToken(rawToken) {
+    try {
+      const resp = await apiFetch(AUTH_EXCHANGE_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: rawToken })
+      });
+      if (resp.ok) {
+        sessionLost = false;
+        return { result: 'ok' };
+      }
+      if (resp.status === 429) {
+        return { result: 'locked', retryAfter: retryAfterSeconds(resp) };
+      }
+      return { result: 'invalid' };
+    } catch {
+      return { result: 'offline' };
+    }
   }
 
   function svgEl(tag, attrs = {}) {
@@ -280,6 +310,11 @@
     const settingsModal = document.getElementById('settings-modal');
     const settingsFeedback = document.getElementById('settings-feedback');
     const settingsCloseBtn = document.getElementById('settings-close-btn');
+    const loginGate = document.getElementById('login-gate');
+    const loginGateForm = document.getElementById('login-gate-form');
+    const loginGateInput = document.getElementById('login-gate-input');
+    const loginGateError = document.getElementById('login-gate-error');
+    const loginGateSubmit = document.getElementById('login-gate-submit');
     const headerBrand = document.querySelector('.header-left');
 
     const progressBarContainer = document.getElementById('progress-bar-container');
@@ -466,7 +501,7 @@
           clientStatusText = '';
           clientStatusExpiresAt = 0;
           if (err && (err.status === 401 || err.status === 429)) {
-            statusMessage.textContent = 'Session expired — reopen ChemDesktop from the tray, or run chemdesktop again';
+            statusMessage.textContent = 'Not logged in';
           } else {
             statusMessage.textContent = 'Server Disconnected';
           }
@@ -765,23 +800,178 @@
       });
     }
 
+    // Login gate: shown whenever the server rejects this tab's session.
+    function showLoginGateError(msg) {
+      loginGateError.textContent = msg;
+      loginGateError.classList.toggle('hidden', !msg);
+    }
+
+    function syncLoginGateSubmit() {
+      loginGateSubmit.disabled = !normalizeAccessToken(loginGateInput.value);
+    }
+
+    function openLoginGate() {
+      // Already open: keep what the user has typed so far.
+      if (!loginGate.classList.contains('hidden')) return;
+      // Close every other dialog: the gate replaces them until the user logs in.
+      document.querySelectorAll('.modal-container').forEach(el => {
+        if (el !== loginGate) el.classList.add('hidden');
+      });
+      showLoginGateError('');
+      loginGateInput.value = '';
+      syncLoginGateSubmit();
+      loginGate.classList.remove('hidden');
+      loginGateInput.focus();
+    }
+
+    function closeLoginGate() {
+      loginGate.classList.add('hidden');
+      loginGateInput.value = '';
+      showLoginGateError('');
+    }
+
+    let lockTimer = null;
+    function lockLoginGate(seconds) {
+      clearInterval(lockTimer);
+      let remaining = Math.max(1, Math.ceil(seconds));
+      loginGateInput.disabled = true;
+      loginGateSubmit.disabled = true;
+      const tick = () => {
+        if (remaining <= 0) {
+          clearInterval(lockTimer);
+          loginGateInput.disabled = false;
+          showLoginGateError('');
+          syncLoginGateSubmit();
+          loginGateInput.focus();
+          return;
+        }
+        showLoginGateError(`Too many failed logins from this computer, so logging in is paused for ${remaining} s. ` +
+          'If another ChemDesktop tab is open from before a restart, close it.');
+        remaining -= 1;
+      };
+      tick();
+      lockTimer = setInterval(tick, 1000);
+    }
+
+    async function afterLogin() {
+      closeLoginGate();
+      await pollStatus();
+      for (const mod of registeredModules.values()) {
+        if (isModuleEnabled(mod.id) && typeof mod.onRevision === 'function') {
+          mod.onRevision();
+        }
+      }
+    }
+
+    // Spaces instead of dashes are the natural typing mistake: fix them as the user types.
+    loginGateInput.addEventListener('input', () => {
+      const pos = loginGateInput.selectionStart;
+      loginGateInput.value = loginGateInput.value.replace(/[ _]/g, '-');
+      loginGateInput.setSelectionRange(pos, pos);
+      showLoginGateError('');
+      syncLoginGateSubmit();
+    });
+
+    loginGateForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const token = normalizeAccessToken(loginGateInput.value);
+      if (!token || loginGateSubmit.disabled) return;
+      loginGateSubmit.disabled = true;
+      loginGateSubmit.textContent = 'Logging in…';
+      const { result, retryAfter } = await exchangeToken(token);
+      loginGateSubmit.textContent = 'Log In';
+      if (result === 'ok') {
+        announceLogin();
+        await afterLogin();
+        return;
+      }
+      syncLoginGateSubmit();
+      if (result === 'locked') {
+        lockLoginGate(retryAfter);
+      } else if (result === 'offline') {
+        showLoginGateError('ChemDesktop is not reachable. Is it still running?');
+      } else {
+        showLoginGateError('That token is not valid. It changes every time ChemDesktop starts.');
+        loginGateInput.select();
+      }
+    });
+
+    // All ChemDesktop tabs share one session cookie. A tab left open from before a
+    // restart (often reopened by the browser itself) shows the login gate, and
+    // would keep showing it after another tab, e.g. the one a double-click opens,
+    // has logged in. So a login is announced to the other tabs, and a tab showing
+    // the gate re-checks its session then, and when it gets focus again.
+    const sessionChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('chemdesktop-session') : null;
+
+    function announceLogin() {
+      if (sessionChannel) sessionChannel.postMessage('logged-in');
+    }
+
+    // A re-check from a tab whose cookie really is stale counts as a failed login,
+    // so each tab re-checks at most once per RECHECK_MIN_INTERVAL_MS: at most 6
+    // failures a minute, under the server's budget of 10, however often the tab
+    // gains focus. A request inside the window is postponed to its end, not
+    // dropped, so a login elsewhere is still picked up within 10 s.
+    const RECHECK_MIN_INTERVAL_MS = 10000;
+    let lastRecheckAt = 0;
+    let recheckTimer = null;
+
+    function requestRecheck() {
+      if (!sessionLost) return;
+      const wait = lastRecheckAt + RECHECK_MIN_INTERVAL_MS - Date.now();
+      if (wait <= 0) {
+        recheckSession();
+      } else if (!recheckTimer) {
+        recheckTimer = setTimeout(() => {
+          recheckTimer = null;
+          recheckSession();
+        }, wait);
+      }
+    }
+
+    let recheckInFlight = false;
+    async function recheckSession() {
+      // Skip while logged in, while a check runs, and during a lockout countdown.
+      if (!sessionLost || recheckInFlight || loginGateInput.disabled) return;
+      recheckInFlight = true;
+      lastRecheckAt = Date.now();
+      sessionLost = false;
+      try {
+        // A 401 here sets sessionLost again and leaves the gate open.
+        const r = await apiFetch('/api/core/status');
+        if (r.ok) await afterLogin();
+      } catch {
+        sessionLost = true;
+      } finally {
+        recheckInFlight = false;
+      }
+    }
+
+    if (sessionChannel) {
+      sessionChannel.addEventListener('message', (e) => {
+        if (e.data === 'logged-in') requestRecheck();
+      });
+    }
+    window.addEventListener('focus', requestRecheck);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) requestRecheck();
+    });
+
+    onSessionLost = (lockedForSeconds) => {
+      openLoginGate();
+      if (lockedForSeconds > 0) lockLoginGate(lockedForSeconds);
+    };
+
     async function bootstrap() {
       const token = extractTokenFromSearch(window.location.search);
       if (token) {
-        try {
-          const resp = await apiFetch('/api/core/auth/exchange', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token })
-          });
-          if (resp.ok) {
-            const cleanUrl = new URL(window.location.href);
-            cleanUrl.searchParams.delete('token');
-            window.history.replaceState({}, document.title, cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
-          }
-        } catch {
-          // Fall through; pollStatus reports session state.
-        }
+        // Remove the token from the address bar either way: it must not linger in
+        // history or bookmarks, and a stale one is useless after a restart.
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('token');
+        window.history.replaceState({}, document.title, cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+        const { result } = await exchangeToken(token);
+        if (result === 'ok') announceLogin();
       }
 
       await pollStatus();

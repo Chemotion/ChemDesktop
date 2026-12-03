@@ -56,7 +56,7 @@ Files inside `<AppDataDir>`:
 - `secrets.json` — `0600` isolated `TokenStore` holding paired ELN notification tokens.
 - `notifications.json` — `0600` cached notification feed (capped at 200 recent items).
 - `downloads.db` — SQLite WAL history for `locallink` local files.
-- `session.token` — Ephemeral `0600` per-run pairing token.
+- `session.token` — Ephemeral `0600` per-run four-word access token (also shown on the console and by `chemdesktop status`, never in the log).
 - `chemdesktop.log` — `0600` rotating diagnostic log (5 MiB `.1`).
 - `ca.pem` — Optional custom institutional CA bundle (auto-loaded if present).
 
@@ -71,3 +71,5 @@ Free code signing provided by SignPath.io, certificate by SignPath Foundation.
 
 ## License
 MIT License — see [`LICENSE`](LICENSE) for details.
+
+Access tokens are drawn from the [EFF Short Wordlist 1](https://www.eff.org/dice) by the Electronic Frontier Foundation, licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Modified: `core/wordlist.txt` drops the dice numbers and the one hyphenated word, `yo-yo`.

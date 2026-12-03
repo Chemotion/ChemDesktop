@@ -155,3 +155,11 @@ test('parseModuleHash sanitizes valid and invalid module hashes', () => {
   assert.equal(helpers.parseModuleHash('#-bad'), '');
   assert.equal(helpers.parseModuleHash(''), '');
 });
+
+test('normalizeAccessToken forgives spaces, underscores, capitals and padding', () => {
+  assert.equal(helpers.normalizeAccessToken('acid-zoom-crane-jolt'), 'acid-zoom-crane-jolt');
+  assert.equal(helpers.normalizeAccessToken('  Acid Zoom  crane_JOLT '), 'acid-zoom-crane-jolt');
+  assert.equal(helpers.normalizeAccessToken('acid--zoom-crane-jolt-'), 'acid-zoom-crane-jolt');
+  assert.equal(helpers.normalizeAccessToken('   '), '');
+  assert.equal(helpers.normalizeAccessToken(undefined), '');
+});

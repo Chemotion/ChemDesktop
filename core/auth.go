@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -33,11 +34,12 @@ const (
 // The lockout applies to every request from a locked-out IP, valid credentials
 // included. Letting valid credentials through would make the lockout an oracle:
 // a wrong guess answers 429 and a right one 200, so guessing could continue at
-// any rate.
+// any rate. With ~41-bit four-word access tokens, the lockout is what keeps
+// guessing infeasible.
 //
 // A stale tab left open from a previous run is the benign source of failures
 // (all local clients share 127.0.0.1): the frontend stops calling the API after
-// its first 401, so it stays far below the budget.
+// its first 401 and shows the login gate, so it stays far below the budget.
 //
 // Only a successful login (token exchange) clears the failure count, not every
 // authenticated request: the UI polls twice a second, and clearing the count on
@@ -88,9 +90,9 @@ func NewSessionAuth(tokenFile string) (*SessionAuth, error) {
 	if strings.TrimSpace(tokenFile) == "" {
 		tokenFile = defaultSessionTokenPath()
 	}
-	pairingToken, err := generateRandomToken()
+	pairingToken, err := generateAccessToken()
 	if err != nil {
-		return nil, fmt.Errorf("generate pairing token: %w", err)
+		return nil, fmt.Errorf("generate access token: %w", err)
 	}
 	sessionCookie, err := generateRandomToken()
 	if err != nil {
@@ -121,7 +123,9 @@ func NewSessionAuth(tokenFile string) (*SessionAuth, error) {
 	}, nil
 }
 
-// PairingToken returns the per-run pairing token for CLI/forwarder clients.
+// PairingToken returns the per-run access token: four dash-joined words that the
+// browser exchanges for the session cookie (via ?token= or the login screen) and
+// that CLI/forwarder clients send as a Bearer token.
 func (a *SessionAuth) PairingToken() string {
 	if a == nil {
 		return ""
@@ -292,7 +296,7 @@ func (a *SessionAuth) handleExchange(w http.ResponseWriter, r *http.Request) {
 		writeAuthLockout(w, remaining)
 		return
 	}
-	if !constantTimeEquals(strings.TrimSpace(req.Token), a.pairingToken) {
+	if !constantTimeEquals(normalizeAccessToken(req.Token), a.pairingToken) {
 		if lockDur := a.recordFailure(ip); lockDur > 0 {
 			writeAuthLockout(w, lockDur)
 			return
@@ -302,6 +306,9 @@ func (a *SessionAuth) handleExchange(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.resetFailures(ip)
+	// Shown on the console (and in the log, which is fine: no token in it), so
+	// whoever started ChemDesktop sees each browser login as it happens.
+	log.Println("Login successful: a browser tab is now logged in to ChemDesktop.")
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    a.sessionCookie,

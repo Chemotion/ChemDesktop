@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -322,5 +323,31 @@ func TestSessionAuthLockoutEscalatesAndIsForgotten(t *testing.T) {
 	h.now = h.now.Add(authLockoutBase + time.Second)
 	if code := h.exchange(h.sa.PairingToken()); code != http.StatusOK {
 		t.Fatalf("after an hour without lockouts the cooldown should be back to %v; got %d", authLockoutBase, code)
+	}
+}
+
+// The console shows each successful browser login, and nothing for a failed one.
+func TestExchangeLogsSuccessfulLogin(t *testing.T) {
+	var buf bytes.Buffer
+	prevOut, prevFlags := log.Writer(), log.Flags()
+	log.SetOutput(&buf)
+	log.SetFlags(0)
+	t.Cleanup(func() { log.SetOutput(prevOut); log.SetFlags(prevFlags) })
+
+	h := newLockoutHarness(t)
+	if code := h.exchange("wrong-wrong-wrong-wrong"); code != http.StatusUnauthorized {
+		t.Fatalf("wrong token: got %d, want 401", code)
+	}
+	if strings.Contains(buf.String(), "Login successful") {
+		t.Fatalf("failed login was reported as successful: %q", buf.String())
+	}
+	if code := h.exchange(h.sa.PairingToken()); code != http.StatusOK {
+		t.Fatalf("valid token: got %d, want 200", code)
+	}
+	if !strings.Contains(buf.String(), "Login successful") {
+		t.Fatalf("console output %q lacks the login message", buf.String())
+	}
+	if strings.Contains(buf.String(), h.sa.PairingToken()) {
+		t.Fatal("login message must not contain the access token")
 	}
 }

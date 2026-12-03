@@ -19,6 +19,15 @@ Launch **ChemDesktop** (from your applications menu or by running `chemdesktop`)
 
 Closing the browser tab does **not** stop ChemDesktop; it continues monitoring files and polling paired ELN notifications in the background. Launching `chemdesktop` again brings the running dashboard back to the front.
 
+### Logging In
+
+Each time ChemDesktop starts it creates a new four-word **access token** (for example `acid-zoom-crane-jolt`). The browser tab ChemDesktop opens for you is logged in automatically. A tab that is not logged in (for example one left open from before a restart, or a bookmark of `http://127.0.0.1:24363`) shows a **Log In** screen instead:
+
+- type the token shown in the terminal ChemDesktop was started from (`Access token for the login screen: …`), or shown by `chemdesktop status`; spaces instead of dashes and capital letters are fine; or
+- open ChemDesktop from the tray, or run `chemdesktop` again, which opens a tab that is already logged in.
+
+After 10 failed logins within a minute, logging in pauses for 30 seconds, doubling each time it happens again (up to 15 minutes). While paused, even the correct token is refused, so wait for the countdown. If it keeps happening, close any ChemDesktop tab left open from before a restart. The token is never written to `chemdesktop.log`.
+
 ### System Tray Menu
 
 | Menu item                                 | What it does                                                                           |

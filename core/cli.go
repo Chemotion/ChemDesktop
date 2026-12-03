@@ -191,6 +191,7 @@ func newStatusCmd(v interface{ GetString(string) string }) *cobra.Command {
 				return fmt.Errorf("decode status response: %w", decErr)
 			}
 			_, _ = fmt.Fprintf(out, "%s v%s on 127.0.0.1:%s\n", cliOkStyle.Render("ChemDesktop running"), snap.AppVersion, port)
+			_, _ = fmt.Fprintf(out, "Access token: %s\n", token)
 			if snap.StatusText != "" {
 				_, _ = fmt.Fprintf(out, "Status: %s\n", snap.StatusText)
 			}
