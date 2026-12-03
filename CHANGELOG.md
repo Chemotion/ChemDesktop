@@ -2,7 +2,7 @@
 
 All notable changes to **ChemDesktop** are documented in this file.
 
-## [0.2.0] - Unreleased
+## [0.2.0]
 
 Coming from 0.1? Remove it and its settings folder, then install 0.2: see [Installation](docs/installation.md#coming-from-version-01).
 
@@ -24,7 +24,7 @@ Coming from 0.1? Remove it and its settings folder, then install 0.2: see [Insta
 - **Linux:** ChemDesktop keeps running without a tray icon on desktops that have no tray (such as WSL, or GNOME without the AppIndicator extension).
 - Pasting an application path copied with **Copy as path** in Windows Explorer works (the quotes are removed).
 
-## [0.1.0] - 2026-12-02 (Initial ChemDesktop Modular Release)
+## [0.1.0] (Initial ChemDesktop Modular Release)
 
 ### Added
 - **Modular ChemDesktop Host (`core/`)**: Single static Go binary (`CGO_ENABLED=0` default) with compile-time modules (`core.Module`, `SubcommandModule`, `UIModule`, `core.HostContext`), `ModuleDataDir` (`<AppDataDir>/modules/<id>`), open `modules.<id>` configuration via Viper, shared `ELNProfile` registry, namespaced `/api/core/*` and `/api/modules/<id>/*` routes (`GET`/`POST`/`PUT`/`PATCH`/`DELETE` + SSE `http.Flusher`), `chemotion://<module>/<action>?...` deep-link router (preserving bare `chemotion://?url=...` compatibility), and pre-allocated system tray actions.
