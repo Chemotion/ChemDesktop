@@ -7,7 +7,7 @@
 1. **Local Files (`locallink`)** — Download Chemotion ELN files locally, open them in custom per-extension tools, monitor edits every 5 seconds via SHA-256 checksums, and upload changes back.
 2. **Notifications (`notifications`)** — Pair one or more Chemotion ELN instances (`chemotion://notifications/pair`) and receive durable desktop notifications via stateless HTTPS polling (with `ETag` / `304`, offline backoff, clean `401` reconnect prompts, and anti-flood coalescing). _Off by default until Chemotion ELN provides the endpoints it needs._
 
-📖 **Documentation:** [Installation](docs/installation.md) · [User Guide](docs/user-guide.md) · [Code Signing](docs/code-signing.md) · [Contributing](CONTRIBUTING.md) · [Security Policy](SECURITY.md) · [Changelog](CHANGELOG.md)
+📖 **Documentation:** [Installation](docs/installation.md) · [User Guide](docs/user-guide.md) · [Contributing](CONTRIBUTING.md) · [Security Policy](SECURITY.md) · [Changelog](CHANGELOG.md)
 
 ---
 

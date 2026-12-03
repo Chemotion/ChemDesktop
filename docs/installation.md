@@ -118,4 +118,4 @@ Each release lists `SHA256SUMS.txt` with a checksum for every file. To compare, 
 - **Linux and macOS:** `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` (on Linux `sha256sum` also works), which should print `OK` for your file.
 - **Windows (PowerShell):** `Get-FileHash .\chemdesktop_<version>_amd64.msi`, then check that the hash matches the line for that file in `SHA256SUMS.txt`.
 
-Every release file also carries a GitHub build attestation that proves it was built from this repository. See [Code Signing](code-signing.md).
+Every release file also carries a GitHub build attestation that proves it was built from this repository. With the GitHub CLI installed, check it with `gh attestation verify <file> --owner Chemotion`.
