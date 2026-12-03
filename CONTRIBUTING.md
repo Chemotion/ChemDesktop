@@ -8,7 +8,7 @@ Welcome! **ChemDesktop** is licensed under the **MIT License** ([`LICENSE`](LICE
 
 ChemDesktop compiles functional modules into a single cross-platform binary managed by `core.Host`:
 
-- `core/` — Shared BFF server (`127.0.0.1:41937`), per-run pairing auth (`session.token` + `HttpOnly; SameSite=Strict` cookie), CSRF guard, custom institutional CA TLS transport, Viper/Cobra/Charm CLI & logging, system tray, and update checker.
+- `core/` — Shared BFF server (`127.0.0.1:24363`), per-run pairing auth (`session.token` + `HttpOnly; SameSite=Strict` cookie), CSRF guard, custom institutional CA TLS transport, Viper/Cobra/Charm CLI & logging, system tray, and update checker.
 - `core/config/` — Atomic `config.json` (`schemaVersion: 1`), `GetModuleDataDir(id)` (`<AppDataDir>/modules/<id>`), open per-module config (`LoadModuleConfig` / `SaveModuleConfig` / `IsModuleEnabled` / `SetModuleEnabled`), shared `ELNProfile` registry, and `0600` isolated `TokenStore` (`secrets.json`).
 - `modules/locallink/` — Chemotion ELN file download/upload & SHA-256 edit monitor.
 - `modules/notifications/` — Stateless HTTPS notification polling & coalesced desktop notifications.

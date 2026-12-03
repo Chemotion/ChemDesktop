@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -21,16 +22,41 @@ import (
 const (
 	sessionCookieName    = "chemdesktop_session"
 	sessionTokenFileName = "session.token"
+)
 
-	authLockoutThreshold = 10
-	authBaseLockout      = 30 * time.Second
-	authMaxLockout       = 15 * time.Minute
-	authFailureWindow    = 15 * time.Minute
+// Per-IP auth failure lockout (same design as chemOrc's GUI server).
+//
+// Each IP gets a budget of authFailureThreshold failures per authFailureWindow.
+// Using it up locks the IP out for authLockoutBase, doubling with each further
+// lockout up to authLockoutMax; the escalation is forgotten after
+// authLockoutMemory without a lockout.
+//
+// The lockout applies to every request from a locked-out IP, valid credentials
+// included. Letting valid credentials through would make the lockout an oracle:
+// a wrong guess answers 429 and a right one 200, so guessing could continue at
+// any rate. With ~41-bit four-word access tokens, the lockout is what keeps
+// guessing infeasible.
+//
+// A stale tab left open from a previous run is the benign source of failures
+// (all local clients share 127.0.0.1): the frontend stops calling the API after
+// its first 401 and shows the login gate, so it stays far below the budget.
+//
+// Only a successful login (token exchange) clears the failure count, not every
+// authenticated request: the UI polls twice a second, and clearing the count on
+// each poll would hand a guesser a fresh budget just as often.
+const (
+	authFailureThreshold = 10
+	authFailureWindow    = time.Minute
+	authLockoutBase      = 30 * time.Second
+	authLockoutMax       = 15 * time.Minute
+	authLockoutMemory    = time.Hour
 )
 
 type authFailureState struct {
-	count       int
-	lastFailure time.Time
+	count       int       // failures in the current window
+	windowStart time.Time // start of the current window
+	lockouts    int       // lockouts since the memory window began
+	lastLockout time.Time
 	lockedUntil time.Time
 }
 
@@ -64,9 +90,9 @@ func NewSessionAuth(tokenFile string) (*SessionAuth, error) {
 	if strings.TrimSpace(tokenFile) == "" {
 		tokenFile = defaultSessionTokenPath()
 	}
-	pairingToken, err := generateRandomToken()
+	pairingToken, err := generateAccessToken()
 	if err != nil {
-		return nil, fmt.Errorf("generate pairing token: %w", err)
+		return nil, fmt.Errorf("generate access token: %w", err)
 	}
 	sessionCookie, err := generateRandomToken()
 	if err != nil {
@@ -97,7 +123,9 @@ func NewSessionAuth(tokenFile string) (*SessionAuth, error) {
 	}, nil
 }
 
-// PairingToken returns the per-run pairing token for CLI/forwarder clients.
+// PairingToken returns the per-run access token: four dash-joined words that the
+// browser exchanges for the session cookie (via ?token= or the login screen) and
+// that CLI/forwarder clients send as a Bearer token.
 func (a *SessionAuth) PairingToken() string {
 	if a == nil {
 		return ""
@@ -155,6 +183,7 @@ func constantTimeEquals(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
+// checkLockout reports whether ip is in a lockout cooldown, and for how long.
 func (a *SessionAuth) checkLockout(ip string) (bool, time.Duration) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -167,12 +196,14 @@ func (a *SessionAuth) checkLockout(ip string) (bool, time.Duration) {
 	if st.lockedUntil.After(now) {
 		return true, st.lockedUntil.Sub(now)
 	}
-	if now.Sub(st.lastFailure) > authFailureWindow {
+	if now.Sub(st.windowStart) > authFailureWindow && now.Sub(st.lastLockout) > authLockoutMemory {
 		delete(a.failures, ip)
 	}
 	return false, 0
 }
 
+// recordFailure counts a failed attempt in ip's current window. When that uses up
+// the window's budget it starts a lockout and returns its duration, else 0.
 func (a *SessionAuth) recordFailure(ip string) time.Duration {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -182,28 +213,29 @@ func (a *SessionAuth) recordFailure(ip string) time.Duration {
 	if !ok {
 		st = &authFailureState{}
 		a.failures[ip] = st
-	} else if now.Sub(st.lastFailure) > authFailureWindow {
-		st.count = 0
-		st.lockedUntil = time.Time{}
 	}
-
+	if now.Sub(st.windowStart) > authFailureWindow {
+		st.count, st.windowStart = 0, now
+	}
 	st.count++
-	st.lastFailure = now
-	if st.count >= authLockoutThreshold {
-		shift := st.count - authLockoutThreshold
-		if shift > 6 {
-			shift = 6
-		}
-		dur := authBaseLockout << shift
-		if dur > authMaxLockout {
-			dur = authMaxLockout
-		}
-		st.lockedUntil = now.Add(dur)
-		return dur
+	if st.count < authFailureThreshold {
+		return 0
 	}
-	return 0
+	if now.Sub(st.lastLockout) > authLockoutMemory {
+		st.lockouts = 0
+	}
+	cooldown := authLockoutBase << uint(min(st.lockouts, 5))
+	if cooldown > authLockoutMax {
+		cooldown = authLockoutMax
+	}
+	st.lockouts++
+	st.lastLockout = now
+	st.lockedUntil = now.Add(cooldown)
+	st.count, st.windowStart = 0, now
+	return cooldown
 }
 
+// resetFailures clears ip's failure state after a successful login.
 func (a *SessionAuth) resetFailures(ip string) {
 	a.mu.Lock()
 	delete(a.failures, ip)
@@ -250,12 +282,6 @@ func (a *SessionAuth) handleExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ip := clientIP(r.RemoteAddr)
-	if locked, remaining := a.checkLockout(ip); locked {
-		writeAuthLockout(w, remaining)
-		return
-	}
-
 	var req struct {
 		Token string `json:"token"`
 	}
@@ -264,7 +290,13 @@ func (a *SessionAuth) handleExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !constantTimeEquals(strings.TrimSpace(req.Token), a.pairingToken) {
+	// Lockout first, for valid tokens too (see the lockout comment above).
+	ip := clientIP(r.RemoteAddr)
+	if locked, remaining := a.checkLockout(ip); locked {
+		writeAuthLockout(w, remaining)
+		return
+	}
+	if !constantTimeEquals(normalizeAccessToken(req.Token), a.pairingToken) {
 		if lockDur := a.recordFailure(ip); lockDur > 0 {
 			writeAuthLockout(w, lockDur)
 			return
@@ -274,6 +306,9 @@ func (a *SessionAuth) handleExchange(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.resetFailures(ip)
+	// Shown on the console (and in the log, which is fine: no token in it), so
+	// whoever started ChemDesktop sees each browser login as it happens.
+	log.Println("Login successful: a browser tab is now logged in to ChemDesktop.")
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    a.sessionCookie,
@@ -294,22 +329,20 @@ func (a *SessionAuth) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
+		// Lockout first, for valid credentials too (see the lockout comment above).
 		ip := clientIP(r.RemoteAddr)
 		if locked, remaining := a.checkLockout(ip); locked {
 			writeAuthLockout(w, remaining)
 			return
 		}
-
-		if !a.isRequestAuthenticated(r) {
-			if lockDur := a.recordFailure(ip); lockDur > 0 {
-				writeAuthLockout(w, lockDur)
-				return
-			}
-			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		if a.isRequestAuthenticated(r) {
+			next.ServeHTTP(w, r)
 			return
 		}
-
-		a.resetFailures(ip)
-		next.ServeHTTP(w, r)
+		if lockDur := a.recordFailure(ip); lockDur > 0 {
+			writeAuthLockout(w, lockDur)
+			return
+		}
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 	})
 }

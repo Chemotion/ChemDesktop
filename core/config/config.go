@@ -23,6 +23,12 @@ const (
 	DefaultPollIntervalSec = 45
 	MinPollIntervalSec     = 15
 	MaxPollIntervalSec     = 600
+
+	// DefaultPort is the loopback HTTP port: "CHEMD" on a phone keypad (C=2, H=4, E=3, M=6, D=3),
+	// D for desktop, default and daemon. It sits below 32768 to stay clear of the OS
+	// ephemeral port ranges (Linux 32768-60999, Windows/macOS 49152-65535) and of
+	// Hyper-V/WSL/Docker port reservations on Windows, which are carved from the dynamic range.
+	DefaultPort = "24363"
 )
 
 type FileHandler struct {
@@ -38,9 +44,13 @@ type LocalLinkConfig struct {
 
 // ELNProfile represents a shared Chemotion ELN connection usable across modules.
 type ELNProfile struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Origin  string   `json:"origin"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Origin string `json:"origin"`
+	// Account optionally names the ELN user (e.g. login or e-mail), so several
+	// accounts on the same ELN can be paired side by side. Empty means "the"
+	// account for Origin, as before accounts existed.
+	Account string   `json:"account,omitempty"`
 	Modules []string `json:"modules,omitempty"`
 }
 
@@ -58,6 +68,7 @@ type NotificationProfile struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
 	Origin     string `json:"origin"`
+	Account    string `json:"account,omitempty"`
 	Cursor     string `json:"cursor,omitempty"`
 	ETag       string `json:"etag,omitempty"`
 	Status     string `json:"status,omitempty"` // connected, offline, expired, error
@@ -191,8 +202,9 @@ func NewRuntimeViper() *viper.Viper {
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 	v.AutomaticEnv()
 
-	v.SetDefault("port", "41937")
+	v.SetDefault("port", DefaultPort)
 	v.SetDefault("no-tray", false)
+	v.SetDefault("no-register", false)
 	v.SetDefault("ca-cert", "")
 	v.SetDefault("disable-update-check", false)
 
@@ -446,6 +458,12 @@ func SaveModuleConfig(moduleID string, src any) error {
 
 // IsModuleEnabled reports whether the named module is enabled (defaults to true).
 func IsModuleEnabled(moduleID string) bool {
+	return ModuleEnabledOr(moduleID, true)
+}
+
+// ModuleEnabledOr reports whether the named module is enabled: the
+// modules.<id>.enabled flag in config.json if set, otherwise def.
+func ModuleEnabledOr(moduleID string, def bool) bool {
 	id, err := ValidateModuleID(moduleID)
 	if err != nil {
 		return false
@@ -461,7 +479,7 @@ func IsModuleEnabled(moduleID string) bool {
 	if err := decodeModuleRaw(cfg, id, &flag); err == nil && flag.Enabled != nil {
 		return *flag.Enabled
 	}
-	return true
+	return def
 }
 
 // SetModuleEnabled enables or disables any valid module ID in config.json without clobbering sibling keys.
@@ -544,10 +562,14 @@ func upsertELNProfileLocked(cfg *AppConfig, profile ELNProfile) (ELNProfile, err
 		return ELNProfile{}, errors.New("profile id and origin are required")
 	}
 
+	account := strings.TrimSpace(profile.Account)
 	cleanTags := mergeModuleTags(nil, profile.Modules)
 	for i := range cfg.Profiles {
 		existing := &cfg.Profiles[i]
-		if existing.ID == id || strings.EqualFold(existing.Origin, origin) {
+		// Same ID, or same ELN and same account: two accounts on one ELN are
+		// separate profiles.
+		sameAccount := strings.EqualFold(strings.TrimSpace(existing.Account), account)
+		if existing.ID == id || (strings.EqualFold(existing.Origin, origin) && sameAccount) {
 			if name := strings.TrimSpace(profile.Name); name != "" {
 				existing.Name = name
 			}
@@ -563,6 +585,7 @@ func upsertELNProfileLocked(cfg *AppConfig, profile ELNProfile) (ELNProfile, err
 		ID:      id,
 		Name:    strings.TrimSpace(profile.Name),
 		Origin:  origin,
+		Account: account,
 		Modules: cleanTags,
 	}
 	cfg.Profiles = append(cfg.Profiles, inserted)
@@ -722,8 +745,18 @@ func NormalizeExtension(ext string) (string, error) {
 }
 
 // ValidateExecutable validates an executable path or command name and resolves it.
+// UnquotePath trims whitespace and one pair of matching surrounding quotes,
+// as Windows "Copy as path" (Ctrl+Shift+C) adds them.
+func UnquotePath(p string) string {
+	p = strings.TrimSpace(p)
+	if len(p) >= 2 && (p[0] == '"' || p[0] == '\'') && p[len(p)-1] == p[0] {
+		p = strings.TrimSpace(p[1 : len(p)-1])
+	}
+	return p
+}
+
 func ValidateExecutable(execPath string) (string, error) {
-	execPath = strings.TrimSpace(execPath)
+	execPath = UnquotePath(execPath)
 	if execPath == "" {
 		return "", errors.New("executable path cannot be empty")
 	}
@@ -1027,6 +1060,7 @@ func LoadNotificationConfig() NotificationsConfig {
 			ID:         p.ID,
 			Name:       p.Name,
 			Origin:     p.Origin,
+			Account:    p.Account,
 			Cursor:     st.Cursor,
 			ETag:       st.ETag,
 			Status:     st.Status,
@@ -1077,6 +1111,7 @@ func UpsertNotificationProfile(profile NotificationProfile) (NotificationProfile
 		ID:      profile.ID,
 		Name:    profile.Name,
 		Origin:  profile.Origin,
+		Account: profile.Account,
 		Modules: []string{"notifications"},
 	})
 	if err != nil {
@@ -1114,6 +1149,7 @@ func UpsertNotificationProfile(profile NotificationProfile) (NotificationProfile
 		ID:         sharedProf.ID,
 		Name:       sharedProf.Name,
 		Origin:     sharedProf.Origin,
+		Account:    sharedProf.Account,
 		Cursor:     st.Cursor,
 		ETag:       st.ETag,
 		Status:     st.Status,
@@ -1208,11 +1244,48 @@ func DeleteNotificationProfile(profileID string) error {
 	return saveConfigLocked(cfg)
 }
 
+// Theme modes stored in config.json. An unset theme follows the system.
+const (
+	ThemeDark   = "dark"
+	ThemeLight  = "light"
+	ThemeSystem = "system"
+)
+
 func normalizedThemeString(theme string) string {
-	if strings.EqualFold(strings.TrimSpace(theme), "dark") {
-		return "dark"
+	switch strings.ToLower(strings.TrimSpace(theme)) {
+	case ThemeDark:
+		return ThemeDark
+	case ThemeLight:
+		return ThemeLight
+	default:
+		return ThemeSystem
 	}
-	return "light"
+}
+
+// LoadThemeMode returns "dark", "light" or "system" (the default: follow the
+// operating system's light or dark setting).
+func LoadThemeMode() string {
+	configLock.Lock()
+	defer configLock.Unlock()
+	return normalizedThemeString(loadConfigLocked().Theme)
+}
+
+// SaveThemeMode stores "dark", "light" or "system" in config.json.
+func SaveThemeMode(mode string) error {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	switch mode {
+	case ThemeDark, ThemeLight, ThemeSystem:
+	default:
+		return fmt.Errorf("invalid theme %q", mode)
+	}
+	configLock.Lock()
+	defer configLock.Unlock()
+	cfg, err := loadConfigLockedStrict()
+	if err != nil {
+		return fmt.Errorf("refusing to overwrite unreadable config.json: %w", err)
+	}
+	cfg.Theme = mode
+	return saveConfigLocked(cfg)
 }
 
 // SaveCurrentTheme saves the theme choice ("dark"/"light") to config.json.
@@ -1275,7 +1348,7 @@ func ImportPortableSettings(in PortableSettings) (SettingsImportResult, error) {
 
 	theme := strings.ToLower(strings.TrimSpace(in.Theme))
 	switch theme {
-	case "", "dark", "light":
+	case "", ThemeDark, ThemeLight, ThemeSystem:
 	default:
 		return SettingsImportResult{}, fmt.Errorf("invalid theme %q", in.Theme)
 	}

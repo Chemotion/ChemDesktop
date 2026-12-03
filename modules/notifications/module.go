@@ -29,6 +29,7 @@ type Module struct {
 	pollMu  sync.Mutex
 	backoff map[string]backoffState
 	nowFn   func() time.Time
+	tray    *trayState
 
 	ctxMu  sync.RWMutex
 	modCtx context.Context
@@ -43,6 +44,7 @@ func New(host core.HostContext) *Module {
 		store:   NewStore(host.AppDataDir()),
 		backoff: make(map[string]backoffState),
 		nowFn:   time.Now,
+		tray:    newTrayState(),
 		modCtx:  context.Background(),
 	}
 }
@@ -57,66 +59,67 @@ func (m *Module) runtimeCtx() context.Context {
 	return ctx
 }
 
+// DefaultOff keeps the module off unless config.json enables it
+// ("modules": {"notifications": {"enabled": true}}). It needs two Chemotion ELN
+// endpoints that no ELN release has yet: the pairing page
+// /services/notifications/pair and the feed /services/api/notifications (see
+// docs/roadmap.md). Until then the tab, tray entries and polling stay hidden.
+func (m *Module) DefaultOff() bool { return true }
+
 func (m *Module) Meta() core.ModuleMeta {
 	return core.ModuleMeta{
 		ID:          "notifications",
 		Name:        "Notifications",
 		Description: "Durable desktop notifications from paired Chemotion ELN instances.",
-		Enabled:     config.IsModuleEnabled("notifications"),
-	}
-}
-
-func (m *Module) TrayActions() []core.TrayAction {
-	return []core.TrayAction{
-		{
-			ID:      "notifications.sync_now",
-			Title:   "Sync Notifications Now",
-			Tooltip: "Poll paired Chemotion ELN instances for new notifications",
-			OnClick: func(ctx context.Context) {
-				m.triggerPollAll(ctx, true)
-			},
-		},
-		{
-			ID:      "notifications.reconnect",
-			Title:   "Reconnect ELN",
-			Tooltip: "Re-authorize an expired Chemotion ELN notification token",
-			Hidden:  true,
-			OnClick: func(context.Context) {
-				_ = m.openFirstExpiredReconnectURL()
-			},
-		},
+		Enabled:     config.ModuleEnabledOr("notifications", !m.DefaultOff()),
 	}
 }
 
 func (m *Module) HandleDeepLink(ctx context.Context, action string, query url.Values, _ string) error {
 	switch strings.ToLower(strings.TrimSpace(action)) {
 	case "", "pair":
-		origin := query.Get("origin")
-		token := query.Get("token")
-		name := query.Get("name")
-		_, err := m.Pair(ctx, origin, name, token, true)
+		_, err := m.Pair(ctx, PairRequest{
+			Origin:  query.Get("origin"),
+			Name:    query.Get("name"),
+			Account: query.Get("account"),
+			Token:   query.Get("token"),
+		}, true)
 		return err
 	default:
 		return fmt.Errorf("unsupported notifications action %q", action)
 	}
 }
 
+// PairRequest is what a pairing link (chemotion://notifications/pair?origin=…&token=…
+// [&name=…][&account=…]) or the manual Pair dialog supplies.
+type PairRequest struct {
+	Origin  string
+	Name    string
+	Account string // optional: the ELN user, to pair several accounts on one ELN
+	Token   string
+}
+
 // Pair stores a pairing secret in TokenStore and registers the ELN profile.
-func (m *Module) Pair(ctx context.Context, rawOrigin, rawName, token string, pollNow bool) (config.NotificationProfile, error) {
-	canonicalOrigin, hostLabel, err := NormalizeOrigin(rawOrigin)
+// Pairing the same ELN and account again (e.g. Reconnect) replaces its token.
+func (m *Module) Pair(ctx context.Context, req PairRequest, pollNow bool) (config.NotificationProfile, error) {
+	canonicalOrigin, hostLabel, err := NormalizeOrigin(req.Origin)
 	if err != nil {
 		return config.NotificationProfile{}, err
 	}
-	trimmedToken := strings.TrimSpace(token)
+	trimmedToken := strings.TrimSpace(req.Token)
 	if trimmedToken == "" {
 		return config.NotificationProfile{}, errors.New("pairing token is required")
 	}
+	account := strings.TrimSpace(req.Account)
 
-	name := strings.TrimSpace(rawName)
+	name := strings.TrimSpace(req.Name)
 	if name == "" {
 		name = hostLabel
+		if account != "" {
+			name = account + " @ " + hostLabel
+		}
 	}
-	id := ProfileIDFromOrigin(canonicalOrigin)
+	id := ProfileID(canonicalOrigin, account)
 
 	if err := m.host.Tokens().Set(tokenKey(id), trimmedToken); err != nil {
 		return config.NotificationProfile{}, err
@@ -126,6 +129,7 @@ func (m *Module) Pair(ctx context.Context, rawOrigin, rawName, token string, pol
 		ID:        id,
 		Name:      name,
 		Origin:    canonicalOrigin,
+		Account:   account,
 		Status:    "connected",
 		LastError: "",
 	})
@@ -134,7 +138,7 @@ func (m *Module) Pair(ctx context.Context, rawOrigin, rawName, token string, pol
 	}
 
 	m.clearBackoff(id)
-	m.refreshReconnectTray()
+	m.refreshTray()
 	m.host.SetStatus("Paired notifications with "+prof.Name, 100, "", false)
 	m.host.MarkUpdated()
 	m.host.Notify("Paired with "+prof.Name, prof.Origin)
@@ -162,21 +166,35 @@ func (m *Module) Unpair(profileID string) error {
 	}
 	_ = m.store.DeleteProfileItems(profileID)
 	m.clearBackoff(profileID)
-	m.refreshReconnectTray()
+	m.refreshTray()
 	m.host.SetStatus("Unpaired notification profile", 100, "", false)
 	m.host.MarkUpdated()
 	return nil
 }
 
-// PollAll polls all non-expired paired ELN profiles (or forced profiles).
+// maxParallelPolls caps how many ELNs are polled at the same time.
+const maxParallelPolls = 4
+
+// PollAll polls all non-expired paired ELN profiles (or forced profiles), up to
+// maxParallelPolls at a time, so a slow or hanging ELN does not hold up the others.
+// It returns once every profile's poll has finished; pollMu keeps rounds from
+// overlapping.
 func (m *Module) PollAll(ctx context.Context, force bool) {
 	m.pollMu.Lock()
 	defer m.pollMu.Unlock()
 
 	nc := config.LoadNotificationConfig()
+	slots := make(chan struct{}, maxParallelPolls)
+	var wg sync.WaitGroup
 	for _, prof := range nc.Profiles {
-		m.pollSingleProfile(ctx, prof, force)
+		slots <- struct{}{}
+		wg.Add(1)
+		go func(p config.NotificationProfile) {
+			defer func() { <-slots; wg.Done() }()
+			m.pollSingleProfile(ctx, p, force)
+		}(prof)
 	}
+	wg.Wait()
 }
 
 // PollProfileNow polls a specific paired profile immediately.
@@ -194,15 +212,6 @@ func (m *Module) PollProfileNow(ctx context.Context, profileID string) bool {
 	return false
 }
 
-func (m *Module) triggerPollAll(_ context.Context, force bool) {
-	pollCtx := m.runtimeCtx()
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
-		m.PollAll(pollCtx, force)
-	}()
-}
-
 func expiredProfiles() []config.NotificationProfile {
 	nc := config.LoadNotificationConfig()
 	var expired []config.NotificationProfile
@@ -214,37 +223,13 @@ func expiredProfiles() []config.NotificationProfile {
 	return expired
 }
 
-func (m *Module) refreshReconnectTray() {
-	expired := expiredProfiles()
-	switch len(expired) {
-	case 0:
-		m.host.UpdateTrayItem("notifications.reconnect", "Reconnect ELN", false)
-	case 1:
-		m.host.UpdateTrayItem("notifications.reconnect", "Reconnect "+expired[0].Name, true)
-	default:
-		m.host.UpdateTrayItem("notifications.reconnect", fmt.Sprintf("Reconnect (%d ELNs)", len(expired)), true)
-	}
-}
-
-func (m *Module) openFirstExpiredReconnectURL() error {
-	expired := expiredProfiles()
-	switch len(expired) {
-	case 0:
-		return nil
-	case 1:
-		return m.host.OpenBrowserURL(strings.TrimRight(expired[0].Origin, "/") + "/services/notifications/pair")
-	default:
-		return m.host.OpenModuleTab("notifications")
-	}
-}
-
 func (m *Module) Start(ctx context.Context) error {
 	modCtx, cancel := context.WithCancel(ctx)
 	m.ctxMu.Lock()
 	m.modCtx = modCtx
 	m.cancel = cancel
 	m.ctxMu.Unlock()
-	m.refreshReconnectTray()
+	m.refreshTray()
 
 	m.wg.Add(1)
 	go func() {
@@ -327,15 +312,21 @@ func (m *Module) handlePair(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Origin string `json:"origin"`
-		Name   string `json:"name"`
-		Token  string `json:"token"`
+		Origin  string `json:"origin"`
+		Name    string `json:"name"`
+		Account string `json:"account"`
+		Token   string `json:"token"`
 	}
 	if err := core.DecodeJSONBody(r, &body, true); err != nil {
 		http.Error(w, "Bad request", http.StatusBadRequest)
 		return
 	}
-	prof, err := m.Pair(r.Context(), body.Origin, body.Name, body.Token, false)
+	prof, err := m.Pair(r.Context(), PairRequest{
+		Origin:  body.Origin,
+		Name:    body.Name,
+		Account: body.Account,
+		Token:   body.Token,
+	}, false)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -404,6 +395,7 @@ func (m *Module) handleAck(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Failed to update notifications", http.StatusInternalServerError)
 			return
 		}
+		m.refreshUnreadTray()
 		m.host.MarkUpdated()
 		w.WriteHeader(http.StatusOK)
 		return
@@ -418,6 +410,7 @@ func (m *Module) handleAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if changed {
+		m.refreshUnreadTray()
 		m.host.MarkUpdated()
 	}
 	w.WriteHeader(http.StatusOK)
@@ -447,6 +440,7 @@ func (m *Module) handleOpenItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_, _ = m.store.MarkRead(item.ProfileID, item.ID)
+	m.refreshUnreadTray()
 	m.host.MarkUpdated()
 
 	target, urlErr := resolveSameOriginItemURL(item.Origin, item.URL)
@@ -502,7 +496,7 @@ func (m *Module) handleReconnect(w http.ResponseWriter, r *http.Request) {
 	nc := config.LoadNotificationConfig()
 	for _, p := range nc.Profiles {
 		if p.ID == body.ProfileID {
-			pairURL := strings.TrimRight(p.Origin, "/") + "/services/notifications/pair"
+			pairURL := pairPageURL(p)
 			if err := m.host.OpenBrowserURL(pairURL); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return

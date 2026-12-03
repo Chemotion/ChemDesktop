@@ -55,6 +55,28 @@ func ProfileIDFromOrigin(canonicalOrigin string) string {
 	return "eln_" + hex.EncodeToString(sum[:8])
 }
 
+// ProfileID identifies one paired account on an ELN. Without an account it is
+// ProfileIDFromOrigin, so profiles paired before accounts existed keep their ID,
+// token and history. Accounts compare case-insensitively.
+func ProfileID(canonicalOrigin, account string) string {
+	account = strings.ToLower(strings.TrimSpace(account))
+	if account == "" {
+		return ProfileIDFromOrigin(canonicalOrigin)
+	}
+	sum := sha256.Sum256([]byte(strings.ToLower(canonicalOrigin) + "\n" + account))
+	return "eln_" + hex.EncodeToString(sum[:8])
+}
+
+// pairPageURL is the ELN page that (re)issues a notification token. For a
+// named account it passes ?account= so the ELN can pair the same account again.
+func pairPageURL(prof config.NotificationProfile) string {
+	u := strings.TrimRight(prof.Origin, "/") + "/services/notifications/pair"
+	if acc := strings.TrimSpace(prof.Account); acc != "" {
+		u += "?account=" + url.QueryEscape(acc)
+	}
+	return u
+}
+
 func tokenKey(profileID string) string {
 	return "notifications:" + profileID
 }
@@ -111,7 +133,7 @@ func (m *Module) pollSingleProfile(ctx context.Context, prof config.Notification
 	token, err := m.host.Tokens().Get(tokenKey(prof.ID))
 	if err != nil || strings.TrimSpace(token) == "" {
 		_ = config.UpdateNotificationProfileState(prof.ID, "", prof.ETag, "expired", "", "Pairing token missing — reconnect required")
-		m.refreshReconnectTray()
+		m.refreshTray()
 		return
 	}
 
@@ -156,7 +178,7 @@ func (m *Module) pollSingleProfile(ctx context.Context, prof config.Notification
 			etag = hdrTag
 		}
 		_ = config.UpdateNotificationProfileState(prof.ID, "", etag, "connected", nowStr, "")
-		m.refreshReconnectTray()
+		m.refreshTray()
 
 	case http.StatusOK:
 		items, nextCur, decErr := decodePollResponse(resp.Body)
@@ -169,7 +191,7 @@ func (m *Module) pollSingleProfile(ctx context.Context, prof config.Notification
 
 		etag := strings.TrimSpace(resp.Header.Get("ETag"))
 		_ = config.UpdateNotificationProfileState(prof.ID, nextCur, etag, "connected", nowStr, "")
-		m.refreshReconnectTray()
+		m.refreshTray()
 
 		added, mergeErr := m.store.Merge(prof.ID, prof.Name, prof.Origin, items)
 		if mergeErr != nil {
@@ -177,6 +199,7 @@ func (m *Module) pollSingleProfile(ctx context.Context, prof config.Notification
 			return
 		}
 		if len(added) > 0 {
+			m.refreshUnreadTray()
 			m.host.MarkUpdated()
 			m.dispatchDesktopNotifications(prof, added)
 		}
@@ -185,7 +208,7 @@ func (m *Module) pollSingleProfile(ctx context.Context, prof config.Notification
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		wasExpired := strings.EqualFold(prof.Status, "expired")
 		_ = config.UpdateNotificationProfileState(prof.ID, "", prof.ETag, "expired", nowStr, "Session expired — click Reconnect")
-		m.refreshReconnectTray()
+		m.refreshTray()
 		if !wasExpired {
 			m.host.MarkUpdated()
 			m.host.Notify(prof.Name+" session expired", "Open ChemDesktop or click Reconnect in the tray.")

@@ -27,18 +27,12 @@ type notifCall struct {
 	body  string
 }
 
-type trayUpdate struct {
-	id      string
-	title   string
-	visible bool
-}
-
 type stubHost struct {
 	mu         sync.Mutex
 	appDir     string
 	tokens     config.TokenStore
 	notifs     []notifCall
-	tray       []trayUpdate
+	attention  map[string]string
 	openedURLs []string
 	revision   int64
 }
@@ -76,9 +70,16 @@ func (s *stubHost) MarkUpdated() {
 func (s *stubHost) StatusSnapshot() core.StatusSnapshot {
 	return core.StatusSnapshot{AppVersion: "0.1.0"}
 }
-func (s *stubHost) UpdateTrayItem(id, title string, visible bool) {
+func (s *stubHost) SetAttention(key, text string) {
 	s.mu.Lock()
-	s.tray = append(s.tray, trayUpdate{id: id, title: title, visible: visible})
+	if s.attention == nil {
+		s.attention = make(map[string]string)
+	}
+	if text == "" {
+		delete(s.attention, key)
+	} else {
+		s.attention[key] = text
+	}
 	s.mu.Unlock()
 }
 func (s *stubHost) OpenBrowserURL(rawURL string) error {
@@ -108,15 +109,10 @@ func (s *stubHost) getNotifs() []notifCall {
 	return out
 }
 
-func (s *stubHost) lastTrayFor(id string) (trayUpdate, bool) {
+func (s *stubHost) attentionFor(key string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i := len(s.tray) - 1; i >= 0; i-- {
-		if s.tray[i].id == id {
-			return s.tray[i], true
-		}
-	}
-	return trayUpdate{}, false
+	return s.attention[key]
 }
 
 func initNotifEnv(t *testing.T) (*Module, *stubHost, *http.ServeMux) {
@@ -324,8 +320,11 @@ func TestPairingPollETagCoalesceAuthPauseAndAck(t *testing.T) {
 	if prof := config.LoadNotificationConfig().Profiles[0]; prof.Status != "expired" {
 		t.Fatalf("expected expired status on 401, got %q", prof.Status)
 	}
-	if tu, ok := host.lastTrayFor("notifications.reconnect"); !ok || !tu.visible || !strings.Contains(tu.title, "Campus ELN") {
-		t.Fatalf("expected reconnect tray item revealed, got ok=%v tu=%+v", ok, tu)
+	if title, visible, _ := mod.tray.reconnectOne.State(); !visible || !strings.Contains(title, "Campus ELN") {
+		t.Fatalf("expected reconnect tray item revealed, got visible=%v title=%q", visible, title)
+	}
+	if got := host.attentionFor(attentionReconnect); !strings.Contains(got, "Campus ELN") {
+		t.Fatalf("expected reconnect attention, got %q", got)
 	}
 	hitsOn401 := hitCount.Load()
 	mod.PollAll(context.Background(), false)
@@ -344,8 +343,11 @@ func TestPairingPollETagCoalesceAuthPauseAndAck(t *testing.T) {
 	if host.Tokens().Has(tokenKey(profID)) {
 		t.Fatal("expected token removed after unpair")
 	}
-	if tu, ok := host.lastTrayFor("notifications.reconnect"); !ok || tu.visible {
-		t.Fatalf("expected reconnect tray hidden after unpair, got %+v", tu)
+	if _, visible, _ := mod.tray.reconnectOne.State(); visible {
+		t.Fatal("expected reconnect tray hidden after unpair")
+	}
+	if got := host.attentionFor(attentionReconnect); got != "" {
+		t.Fatalf("expected reconnect attention cleared after unpair, got %q", got)
 	}
 }
 
@@ -396,13 +398,22 @@ func TestNormalizeOriginAndUnsafeURLGuards(t *testing.T) {
 	_, _ = config.UpsertNotificationProfile(config.NotificationProfile{ID: "e1", Name: "ELN A", Origin: "https://a.example.org", Status: "expired"})
 	_, _ = config.UpsertNotificationProfile(config.NotificationProfile{ID: "e2", Name: "ELN B", Origin: "https://b.example.org", Status: "expired"})
 	mod.refreshReconnectTray()
-	if tu, ok := host.lastTrayFor("notifications.reconnect"); !ok || !tu.visible || tu.title != "Reconnect (2 ELNs)" {
-		t.Fatalf("expected multi-ELN reconnect tray title, got %+v", tu)
+	if _, visible, _ := mod.tray.reconnectOne.State(); visible {
+		t.Fatal("single reconnect entry should hide when 2 ELNs expired")
 	}
-	if err := mod.openFirstExpiredReconnectURL(); err != nil {
-		t.Fatalf("openFirstExpiredReconnectURL: %v", err)
+	if title, visible, _ := mod.tray.reconnectMenu.State(); !visible || title != "Reconnect 2 ELNs" {
+		t.Fatalf("expected multi-ELN reconnect submenu, got visible=%v title=%q", visible, title)
 	}
-	if len(host.openedURLs) == 0 || host.openedURLs[len(host.openedURLs)-1] != host.BaseURL()+"/#notifications" {
-		t.Fatalf("expected dashboard notifications tab URL opened for 2+ expired ELNs, got %v", host.openedURLs)
+	for i, want := range []string{"ELN A", "ELN B"} {
+		if title, visible, _ := mod.tray.slots[i].State(); !visible || title != want {
+			t.Fatalf("slot %d = %q visible=%v; want %q", i, title, visible, want)
+		}
+	}
+	if _, visible, _ := mod.tray.slots[2].State(); visible {
+		t.Fatal("slot 2 should be hidden with 2 expired ELNs")
+	}
+	mod.openReconnectSlot(1)
+	if last := host.openedURLs[len(host.openedURLs)-1]; !strings.HasPrefix(last, "https://b.example.org/") {
+		t.Fatalf("slot 1 should open ELN B's pairing page, opened %q", last)
 	}
 }
