@@ -311,3 +311,18 @@ func TestCobraCLIRootAndModuleSubcommands(t *testing.T) {
 		}
 	}
 }
+
+// Double-clicking chemdesktop.exe (parent explorer.exe) must start the app, not
+// trip Cobra's "This is a command line tool" mousetrap and exit silently.
+func TestRootCommandDisablesCobraMousetrap(t *testing.T) {
+	prev := cobra.MousetrapHelpText
+	t.Cleanup(func() { cobra.MousetrapHelpText = prev })
+	cobra.MousetrapHelpText = "This is a command line tool."
+
+	if _, err := NewRootCommand(HostConfig{Version: "0.1.0", Port: DefaultPort}, func(*Host) error { return nil }); err != nil {
+		t.Fatalf("NewRootCommand: %v", err)
+	}
+	if cobra.MousetrapHelpText != "" {
+		t.Fatalf("MousetrapHelpText = %q; a launch from Explorer would exit after 5 s", cobra.MousetrapHelpText)
+	}
+}

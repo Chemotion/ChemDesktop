@@ -23,8 +23,10 @@ Closing the browser tab does **not** stop ChemDesktop; it continues monitoring f
 
 Each time ChemDesktop starts it creates a new four-word **access token** (for example `acid-zoom-crane-jolt`). The browser tab ChemDesktop opens for you is logged in automatically. A tab that is not logged in (for example one left open from before a restart, or a bookmark of `http://127.0.0.1:24363`) shows a **Log In** screen instead:
 
-- type the token shown in the terminal ChemDesktop was started from (`Access token for the login screen: …`), or shown by `chemdesktop status`; spaces instead of dashes and capital letters are fine; or
+- type the token shown in the terminal ChemDesktop was started from (`Access token for the login screen: …`), or shown by `chemdesktop status`, or stored in `session.token` in the app data folder (on Windows `%APPDATA%\ChemDesktop\session.token`); spaces instead of dashes and capital letters are fine; or
 - open ChemDesktop from the tray, or run `chemdesktop` again, which opens a tab that is already logged in.
+
+On Windows, ChemDesktop started by double-click has no terminal; started from PowerShell or cmd it prints its messages there (the prompt comes back right away, so they appear below it).
 
 After 10 failed logins within a minute, logging in pauses for 30 seconds, doubling each time it happens again (up to 15 minutes). While paused, even the correct token is refused, so wait for the countdown. If it keeps happening, close any ChemDesktop tab left open from before a restart. The token is never written to `chemdesktop.log`.
 

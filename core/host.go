@@ -875,7 +875,7 @@ func (h *Host) Run(ctx context.Context, initialDeepLink string) int {
 	log.Printf("ChemDesktop %s is running at %s", h.cfg.Version, h.baseURL)
 	// Console only, never the log file: the token is for typing into the login
 	// screen (e.g. after reopening a tab), and log files end up in bug reports.
-	fmt.Fprintf(os.Stderr, "Access token for the login screen: %s\n", h.auth.PairingToken())
+	fmt.Fprintf(os.Stderr, "Access token for the login screen: %s (also saved in %s)\n", h.auth.PairingToken(), h.auth.tokenFile)
 
 	go func() {
 		_ = OpenBrowserURL(h.auth.DashboardURL(h.baseURL))

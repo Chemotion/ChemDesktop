@@ -35,6 +35,13 @@ var (
 // NewRootCommand constructs the Cobra root CLI for ChemDesktop, layering Viper
 // environment/config values and mounting subcommands from active SubcommandModules.
 func NewRootCommand(cfg HostConfig, registerModules func(*Host) error) (*cobra.Command, error) {
+	// ChemDesktop is a desktop app, meant to be double-clicked. On Windows, Cobra's
+	// "mousetrap" otherwise treats a launch from explorer.exe (double-click,
+	// Start-menu shortcut) as a mistake: it prints "This is a command line tool",
+	// waits 5 s and exits. The GUI build has no console, so that looked like
+	// nothing happening at all.
+	cobra.MousetrapHelpText = ""
+
 	if strings.TrimSpace(cfg.Version) == "" {
 		cfg.Version = "0.1.0"
 	}
@@ -99,6 +106,12 @@ func NewRootCommand(cfg HostConfig, registerModules func(*Host) error) (*cobra.C
 			caCert := strings.TrimSpace(v.GetString("ca-cert"))
 
 			if ForwardToRunningInstance(port, deepLinkURI) {
+				// Say so: otherwise a second launch from a terminal exits silently.
+				out := cmd.ErrOrStderr()
+				_, _ = fmt.Fprintf(out, "ChemDesktop is already running at http://127.0.0.1:%s; opened it in your browser.\n", port)
+				if tok, err := ReadSessionTokenFile(""); err == nil {
+					_, _ = fmt.Fprintf(out, "Access token for the login screen: %s\n", tok)
+				}
 				return nil
 			}
 
