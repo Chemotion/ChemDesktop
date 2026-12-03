@@ -13,12 +13,12 @@ Every release built by [`.github/workflows/release.yml`](../.github/workflows/re
 
 ```bash
 sha256sum -c SHA256SUMS.txt --ignore-missing
-gh attestation verify chemdesktop_0.1.0_amd64.deb --owner Chemotion
-gh attestation verify chemdesktop_0.1.0_amd64.msi --owner Chemotion
-gh attestation verify chemdesktop_0.1.0_arm64.dmg --owner Chemotion
+gh attestation verify chemdesktop_0.2.0_amd64.deb --owner Chemotion
+gh attestation verify chemdesktop_0.2.0_amd64.msi --owner Chemotion
+gh attestation verify chemdesktop_0.2.0_arm64.dmg --owner Chemotion
 ```
 
-> **Note:** Pre-`1.0.0` releases (`0.x.y`, including `0.1.0`) are published automatically even without code signing certificates so unsigned executables can be downloaded and tested. Stable major releases (`v1.0.0+`) enforce Windows Authenticode signing via SignPath.io Foundation. GitHub Artifact Attestations always prove cryptographic build provenance back to this repository and workflow commit.
+> **Note:** Pre-`1.0.0` releases (`0.x.y`, such as `0.2.0`) are published automatically even without code signing certificates so unsigned executables can be downloaded and tested. Stable major releases (`v1.0.0+`) enforce Windows Authenticode signing via SignPath.io Foundation. GitHub Artifact Attestations always prove cryptographic build provenance back to this repository and workflow commit.
 
 ---
 

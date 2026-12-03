@@ -2,7 +2,7 @@ cff-version: 1.2.0
 title: ChemDesktop
 message: "If you use ChemDesktop in your research or workflow, please cite it using the metadata from this file."
 type: software
-version: 0.1.0
+version: 0.2.0
 license: MIT
 repository-code: https://github.com/Chemotion/ChemDesktop
 url: https://github.com/Chemotion/ChemDesktop

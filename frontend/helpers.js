@@ -185,8 +185,8 @@
 
   function computeVersionPillState(appVersion, updateInfo) {
     const upd = (updateInfo && typeof updateInfo === 'object') ? updateInfo : {};
-    const rawCur = (upd.currentVersion || appVersion || '0.1.0').toString().trim().replace(/^v/i, '');
-    const label = rawCur ? `v${rawCur}` : 'v0.1.0';
+    const rawCur = (upd.currentVersion || appVersion || '0.2.0').toString().trim().replace(/^v/i, '');
+    const label = rawCur ? `v${rawCur}` : 'v0.2.0';
     const latest = (upd.latestVersion || '').toString().trim().replace(/^v/i, '');
     const severity = upd.severity || 'current';
     const disabled = Boolean(upd.disabled || severity === 'disabled');

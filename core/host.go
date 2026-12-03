@@ -237,7 +237,7 @@ func NewHost(cfg HostConfig) *Host {
 		cfg.Port = DefaultPort
 	}
 	if strings.TrimSpace(cfg.Version) == "" {
-		cfg.Version = "0.1.0"
+		cfg.Version = "0.2.0"
 	}
 	return &Host{
 		cfg:      cfg,
