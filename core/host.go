@@ -460,7 +460,7 @@ func (h *Host) RegisterModule(mod Module) error {
 	}
 	h.modules[id] = mod
 	h.moduleOrder = append(h.moduleOrder, id)
-	h.enabled[id] = config.IsModuleEnabled(id)
+	h.enabled[id] = config.ModuleEnabledOr(id, moduleEnabledByDefault(mod))
 	return nil
 }
 

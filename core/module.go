@@ -90,6 +90,21 @@ type Module interface {
 	Shutdown(ctx context.Context) error
 }
 
+// DefaultOffModule may be implemented by a module that stays off unless config.json
+// switches it on (modules.<id>.enabled: true), for example because it needs
+// server support that has not been released yet.
+type DefaultOffModule interface {
+	DefaultOff() bool
+}
+
+// moduleEnabledByDefault reports whether mod is on when config.json says nothing.
+func moduleEnabledByDefault(mod Module) bool {
+	if d, ok := mod.(DefaultOffModule); ok && d.DefaultOff() {
+		return false
+	}
+	return true
+}
+
 // SubcommandModule may be implemented by modules that register headless Cobra CLI
 // subcommands (e.g., "chemdesktop mcp-bridge ...") on the root command tree.
 type SubcommandModule interface {

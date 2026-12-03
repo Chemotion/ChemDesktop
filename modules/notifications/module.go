@@ -59,12 +59,19 @@ func (m *Module) runtimeCtx() context.Context {
 	return ctx
 }
 
+// DefaultOff keeps the module off unless config.json enables it
+// ("modules": {"notifications": {"enabled": true}}). It needs two Chemotion ELN
+// endpoints that no ELN release has yet: the pairing page
+// /services/notifications/pair and the feed /services/api/notifications (see
+// docs/roadmap.md). Until then the tab, tray entries and polling stay hidden.
+func (m *Module) DefaultOff() bool { return true }
+
 func (m *Module) Meta() core.ModuleMeta {
 	return core.ModuleMeta{
 		ID:          "notifications",
 		Name:        "Notifications",
 		Description: "Durable desktop notifications from paired Chemotion ELN instances.",
-		Enabled:     config.IsModuleEnabled("notifications"),
+		Enabled:     config.ModuleEnabledOr("notifications", !m.DefaultOff()),
 	}
 }
 

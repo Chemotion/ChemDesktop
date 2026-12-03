@@ -458,6 +458,12 @@ func SaveModuleConfig(moduleID string, src any) error {
 
 // IsModuleEnabled reports whether the named module is enabled (defaults to true).
 func IsModuleEnabled(moduleID string) bool {
+	return ModuleEnabledOr(moduleID, true)
+}
+
+// ModuleEnabledOr reports whether the named module is enabled: the
+// modules.<id>.enabled flag in config.json if set, otherwise def.
+func ModuleEnabledOr(moduleID string, def bool) bool {
 	id, err := ValidateModuleID(moduleID)
 	if err != nil {
 		return false
@@ -473,7 +479,7 @@ func IsModuleEnabled(moduleID string) bool {
 	if err := decodeModuleRaw(cfg, id, &flag); err == nil && flag.Enabled != nil {
 		return *flag.Enabled
 	}
-	return true
+	return def
 }
 
 // SetModuleEnabled enables or disables any valid module ID in config.json without clobbering sibling keys.
