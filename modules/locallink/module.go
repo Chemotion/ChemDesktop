@@ -35,6 +35,11 @@ type Module struct {
 	host             core.HostContext
 	transferMu       sync.Mutex
 	pendingDownloads atomic.Int32
+	transferring     atomic.Bool
+
+	trayUpload *core.TrayItem
+	trayMu     sync.Mutex
+	trayShown  *trayUploadState // nil until first shown
 
 	ctxMu  sync.RWMutex
 	modCtx context.Context
@@ -45,8 +50,9 @@ type Module struct {
 // New constructs the LocalLink module bound to host.
 func New(host core.HostContext) *Module {
 	return &Module{
-		host:   host,
-		modCtx: context.Background(),
+		host:       host,
+		modCtx:     context.Background(),
+		trayUpload: core.NewTrayItem(),
 	}
 }
 
@@ -72,22 +78,122 @@ func (m *Module) Meta() core.ModuleMeta {
 func (m *Module) TrayActions() []core.TrayAction {
 	return []core.TrayAction{
 		{
-			ID:      "locallink.upload_delete",
-			Title:   "Upload & Delete",
-			Tooltip: "Upload all edited files and remove local copies",
-			OnClick: func(context.Context) {
-				m.triggerUpload("delete")
-			},
-		},
-		{
-			ID:      "locallink.upload_keep",
-			Title:   "Upload & Keep",
-			Tooltip: "Upload all edited files and keep local copies",
-			OnClick: func(context.Context) {
-				m.triggerUpload("")
+			Title:   "Upload edited files",
+			Tooltip: "Upload all edited files back to Chemotion ELN",
+			Hidden:  true,
+			Item:    m.trayUpload,
+			Children: []core.TrayAction{
+				{
+					Title:   "Keep local copies",
+					Tooltip: "Upload all edited files and keep the local copies",
+					OnClick: func(context.Context) { m.triggerUpload("") },
+				},
+				{
+					Title:   "Delete local copies",
+					Tooltip: "Upload all edited files and remove the local copies",
+					OnClick: func(context.Context) { m.triggerUpload("delete") },
+				},
 			},
 		},
 	}
+}
+
+// This module's SetAttention keys.
+const (
+	attentionUpload  = "locallink.upload"
+	attentionExpired = "locallink.expired"
+)
+
+// uploadCounts reports how many tracked files an "upload all" would send (edited
+// or newly created, not kept, upload link still valid) and how many edited files
+// can no longer be uploaded because their link has expired.
+func uploadCounts() (ready, expired int) {
+	list, err := db.LoadDownloads()
+	if err != nil {
+		return 0, 0
+	}
+	for _, item := range list {
+		if item.IsKept || !(item.IsEdited || item.IsCreated) {
+			continue
+		}
+		if uploadLinkExpired(item) {
+			expired++
+		} else {
+			ready++
+		}
+	}
+	return ready, expired
+}
+
+// trayUploadState is what the tray last showed for uploads.
+type trayUploadState struct {
+	count   int
+	expired int
+	busy    bool
+}
+
+// refreshUploadTray shows the tray's upload entry, with the file count, while
+// there are edited files, and hides it otherwise; while a transfer runs the entry
+// is greyed out. The count is also raised as attention (tray tooltip and alert
+// dot). Nothing is sent when the state is unchanged.
+func (m *Module) refreshUploadTray() {
+	ready, expired := uploadCounts()
+	st := trayUploadState{count: ready, expired: expired, busy: m.transferring.Load()}
+
+	m.trayMu.Lock()
+	defer m.trayMu.Unlock()
+	if m.trayShown != nil && *m.trayShown == st {
+		return
+	}
+	m.trayShown = &st
+
+	switch st.expired {
+	case 0:
+		m.host.SetAttention(attentionExpired, "")
+	case 1:
+		m.host.SetAttention(attentionExpired, "1 edited file's upload link expired")
+	default:
+		m.host.SetAttention(attentionExpired, fmt.Sprintf("%d edited files' upload links expired", st.expired))
+	}
+
+	m.trayUpload.SetEnabled(!st.busy)
+	switch st.count {
+	case 0:
+		m.trayUpload.Hide()
+		m.host.SetAttention(attentionUpload, "")
+		return
+	case 1:
+		m.trayUpload.Show("Upload 1 edited file")
+		m.host.SetAttention(attentionUpload, "1 edited file to upload")
+	default:
+		m.trayUpload.Show(fmt.Sprintf("Upload %d edited files", st.count))
+		m.host.SetAttention(attentionUpload, fmt.Sprintf("%d edited files to upload", st.count))
+	}
+}
+
+// lockTransfer, tryLockTransfer and unlockTransfer guard downloads, uploads and
+// deletions (one at a time) and keep the tray's upload entry greyed out meanwhile.
+func (m *Module) lockTransfer() {
+	m.transferMu.Lock()
+	m.setTransferring(true)
+}
+
+func (m *Module) tryLockTransfer() bool {
+	if !m.transferMu.TryLock() {
+		return false
+	}
+	m.setTransferring(true)
+	return true
+}
+
+func (m *Module) unlockTransfer() {
+	m.setTransferring(false)
+	m.transferMu.Unlock()
+}
+
+func (m *Module) setTransferring(busy bool) {
+	m.transferring.Store(busy)
+	m.refreshUploadTray()
 }
 
 func (m *Module) HandleDeepLink(_ context.Context, action string, query url.Values, _ string) error {
@@ -118,6 +224,7 @@ func (m *Module) Start(ctx context.Context) error {
 	m.modCtx = modCtx
 	m.cancel = cancel
 	m.ctxMu.Unlock()
+	m.refreshUploadTray()
 
 	m.wg.Add(1)
 	go func() {
@@ -132,6 +239,7 @@ func (m *Module) Start(ctx context.Context) error {
 				if monitor.MonitorTrackedFiles() {
 					m.host.MarkUpdated()
 				}
+				m.refreshUploadTray()
 			}
 		}
 	}()

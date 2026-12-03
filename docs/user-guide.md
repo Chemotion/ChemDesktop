@@ -32,15 +32,17 @@ After 10 failed logins within a minute, logging in pauses for 30 seconds, doubli
 
 ### System Tray Menu
 
-| Menu item                                 | What it does                                                                           |
-| ----------------------------------------- | -------------------------------------------------------------------------------------- |
-| **Open ChemDesktop**                      | Open `http://127.0.0.1:24363` in your default browser.                                 |
-| **Upload & Delete**                       | Upload all edited local files back to their origin ELN and delete local copies.        |
-| **Upload & Keep**                         | Upload all edited local files back to their origin ELN and keep local copies (_kept_). |
-| **Sync Notifications Now**                | Poll all paired ELN instances immediately for new notifications.                       |
-| **Reconnect …** _(shown only if expired)_ | Re-open pairing if an ELN notification token was revoked or expired.                   |
-| **Reload ChemDesktop**                    | Gracefully restart the ChemDesktop background service.                                 |
-| **Quit ChemDesktop**                      | Stop the local server, drain active tasks, close the database, and quit.               |
+Clicking the tray icon opens ChemDesktop. When something is waiting for you, the icon gets a red dot, and hovering it lists what is waiting (and any upload or download in progress). The menu holds only what needs you now:
+
+| Menu item                                            | What it does                                                                                       |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| **Open ChemDesktop**                                 | Open `http://127.0.0.1:24363` in your default browser.                                             |
+| **_N_ unread notifications** _(only while unread)_   | Open the Notifications tab.                                                                        |
+| **Reconnect …** _(only if a token expired)_          | Re-open pairing for that ELN. With several expired ELNs this is a submenu with one entry per ELN.  |
+| **Upload _N_ edited files** _(only while edited)_    | Submenu: upload every edited file to its ELN and **Keep local copies** or **Delete local copies**. Greyed out while a transfer runs. |
+| **Quit ChemDesktop**                                 | Stop the local server, drain active tasks, close the database, and quit.                           |
+
+Everything else (syncing notifications now, per-file uploads) is in the app.
 
 On headless machines without a desktop session, pass `--no-tray` or set `CHEMDESKTOP_NO_TRAY=1` (headless Linux without D-Bus/X11/Wayland disables the tray automatically).
 

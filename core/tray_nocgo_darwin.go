@@ -13,7 +13,7 @@ func newTrayManager() *trayManager {
 	return &trayManager{}
 }
 
-func (tm *trayManager) UpdateItem(string, string, bool) {}
+func (tm *trayManager) SetLook(string, bool) {}
 
 // runTray provides a trayless fallback when macOS binaries are built with CGO_ENABLED=0
 // (fyne.io/systray requires CGO for macOS AppKit NSStatusBar bindings).

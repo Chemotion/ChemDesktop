@@ -10,51 +10,102 @@ import (
 	"fyne.io/systray"
 )
 
-type traySlotState struct {
-	title   string
-	visible bool
-}
-
+// trayManager carries the tray's look (tooltip and alert icon) from the host to
+// the tray, holding it until the tray is ready. Menu entries are changed through
+// their TrayItem handles instead.
 type trayManager struct {
-	mu    sync.Mutex
-	ready bool
-	items map[string]*systray.MenuItem
-	pend  map[string]traySlotState
-}
-
-func newTrayManager() *trayManager {
-	return &trayManager{
-		items: make(map[string]*systray.MenuItem),
-		pend:  make(map[string]traySlotState),
+	mu        sync.Mutex
+	ready     bool
+	tooltip   string
+	alert     bool
+	icon      []byte
+	alertIcon []byte
+	shown     struct {
+		tooltip string
+		alert   bool
 	}
 }
 
-func (tm *trayManager) UpdateItem(id, title string, visible bool) {
-	if tm == nil || id == "" {
+func newTrayManager() *trayManager { return &trayManager{} }
+
+// SetLook sets the tray tooltip and whether the icon shows the alert dot.
+func (tm *trayManager) SetLook(tooltip string, alert bool) {
+	if tm == nil {
 		return
 	}
 	tm.mu.Lock()
-	tm.pend[id] = traySlotState{title: title, visible: visible}
-	item, ok := tm.items[id]
-	ready := tm.ready
-	tm.mu.Unlock()
+	defer tm.mu.Unlock()
+	tm.tooltip, tm.alert = tooltip, alert
+	if tm.ready {
+		tm.applyLocked()
+	}
+}
 
-	if !ready || !ok || item == nil {
+func (tm *trayManager) applyLocked() {
+	if tm.tooltip != tm.shown.tooltip {
+		systray.SetTooltip(tm.tooltip)
+		tm.shown.tooltip = tm.tooltip
+	}
+	if tm.alert != tm.shown.alert {
+		icon := tm.icon
+		if tm.alert && len(tm.alertIcon) > 0 {
+			icon = tm.alertIcon
+		}
+		if len(icon) > 0 {
+			systray.SetIcon(icon)
+		}
+		tm.shown.alert = tm.alert
+	}
+}
+
+// addItem creates the menu entry for act (under parent, or at the top level when
+// parent is nil), binds its handle and wires its click handler. Children become
+// a submenu.
+func addItem(ctx context.Context, parent *systray.MenuItem, act TrayAction) {
+	var item *systray.MenuItem
+	if parent == nil {
+		item = systray.AddMenuItem(act.Title, act.Tooltip)
+	} else {
+		item = parent.AddSubMenuItem(act.Title, act.Tooltip)
+	}
+
+	if len(act.Children) > 0 {
+		// Children first: on Windows a submenu can only be attached to an entry
+		// that is in the menu, so the parent may be hidden only afterwards.
+		for _, child := range act.Children {
+			child.Children = nil // one level deep
+			addItem(ctx, item, child)
+		}
+	}
+
+	handle := act.Item
+	if handle == nil {
+		handle = NewTrayItem() // static entry: only its declared state is applied
+	}
+	handle.bind(act, newMenuEntryApplier(item).apply)
+
+	if len(act.Children) > 0 || act.OnClick == nil {
 		return
 	}
-	if title != "" {
-		item.SetTitle(title)
-	}
-	if visible {
-		item.Show()
-	} else {
-		item.Hide()
-	}
+	go func(mi *systray.MenuItem, fn func(context.Context)) {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case _, ok := <-mi.ClickedCh:
+				if !ok {
+					return
+				}
+				fn(ctx)
+			}
+		}
+	}(item, act.OnClick)
 }
 
 func runTray(ctx context.Context, cfg TrayConfig, mgr *trayManager) {
 	onReady := func() {
-		if icon := TrayIconBytes(cfg.AssetsFS, runtime.GOOS); len(icon) > 0 {
+		icon := TrayIconBytes(cfg.AssetsFS, runtime.GOOS)
+		if len(icon) > 0 {
 			systray.SetIcon(icon)
 		}
 		systray.SetTooltip("ChemDesktop")
@@ -65,79 +116,27 @@ func runTray(ctx context.Context, cfg TrayConfig, mgr *trayManager) {
 		})
 
 		mOpen := systray.AddMenuItem("Open ChemDesktop", "Open the ChemDesktop dashboard in your browser")
-		if len(cfg.ModuleActs) > 0 {
-			systray.AddSeparator()
-		}
 
-		// Pre-allocate all module tray slots up front (dynamic add/remove is unreliable on SNI/macOS).
+		// Module entries follow directly, with no separator: most are hidden until
+		// they apply, and a separator next to hidden items would leave an empty
+		// gap. All are created now (dynamic add/remove is unreliable on SNI/macOS).
 		for _, act := range cfg.ModuleActs {
-			action := act
-			item := systray.AddMenuItem(action.Title, action.Tooltip)
-
-			mgr.mu.Lock()
-			if pend, hasPend := mgr.pend[action.ID]; hasPend {
-				if pend.title != "" {
-					item.SetTitle(pend.title)
-				}
-				if pend.visible {
-					item.Show()
-				} else {
-					item.Hide()
-				}
-			} else if action.Hidden {
-				item.Hide()
-			}
-			mgr.items[action.ID] = item
-			mgr.mu.Unlock()
-
-			go func(mi *systray.MenuItem, fn func(context.Context)) {
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case _, ok := <-mi.ClickedCh:
-						if !ok {
-							return
-						}
-						if fn != nil {
-							fn(ctx)
-						}
-					}
-				}
-			}(item, action.OnClick)
+			addItem(ctx, nil, act)
 		}
 
 		systray.AddSeparator()
-		mReload := systray.AddMenuItem("Reload ChemDesktop", "Restart ChemDesktop")
 		mExit := systray.AddMenuItem("Quit ChemDesktop", "Quit ChemDesktop")
 
 		mgr.mu.Lock()
+		mgr.icon = icon
+		mgr.alertIcon = TrayAlertIconBytes(cfg.AssetsFS, runtime.GOOS)
+		mgr.shown.tooltip = "ChemDesktop"
 		mgr.ready = true
-		var flush []struct {
-			item  *systray.MenuItem
-			state traySlotState
+		if mgr.tooltip == "" {
+			mgr.tooltip = "ChemDesktop"
 		}
-		for id, st := range mgr.pend {
-			if it, ok := mgr.items[id]; ok && it != nil {
-				flush = append(flush, struct {
-					item  *systray.MenuItem
-					state traySlotState
-				}{item: it, state: st})
-			}
-		}
-		mgr.pend = make(map[string]traySlotState)
+		mgr.applyLocked()
 		mgr.mu.Unlock()
-
-		for _, f := range flush {
-			if f.state.title != "" {
-				f.item.SetTitle(f.state.title)
-			}
-			if f.state.visible {
-				f.item.Show()
-			} else {
-				f.item.Hide()
-			}
-		}
 
 		go func() {
 			for {
@@ -152,12 +151,6 @@ func runTray(ctx context.Context, cfg TrayConfig, mgr *trayManager) {
 					if cfg.OpenApp != nil {
 						cfg.OpenApp()
 					}
-				case <-mReload.ClickedCh:
-					if cfg.ReloadApp != nil {
-						cfg.ReloadApp()
-					}
-					systray.Quit()
-					return
 				case <-mExit.ClickedCh:
 					if cfg.ExitApp != nil {
 						cfg.ExitApp()

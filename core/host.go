@@ -19,7 +19,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/Chemotion/ChemDesktop/core/client"
@@ -229,6 +228,7 @@ type Host struct {
 	statusSeq       uint64
 	statusUpdatedAt time.Time
 	updateInfo      UpdateInfo
+	attention       map[string]string // SetAttention texts by key
 }
 
 // NewHost constructs a ChemDesktop Host runtime.
@@ -320,7 +320,54 @@ func (h *Host) SetStatus(statusText string, progressPct float64, progressText st
 	h.isProcessing = isProcessing
 	h.statusUpdatedAt = time.Now()
 	h.statusSeq++
+	tooltip, alert := h.trayLookLocked()
 	h.stateMu.Unlock()
+	h.tray.SetLook(tooltip, alert)
+}
+
+func (h *Host) SetAttention(key, text string) {
+	text = strings.TrimSpace(text)
+	h.stateMu.Lock()
+	if text == "" {
+		delete(h.attention, key)
+	} else {
+		if h.attention == nil {
+			h.attention = make(map[string]string)
+		}
+		h.attention[key] = text
+	}
+	tooltip, alert := h.trayLookLocked()
+	h.stateMu.Unlock()
+	h.tray.SetLook(tooltip, alert)
+}
+
+// trayTooltipMax keeps the tooltip inside the Windows limit (127 UTF-16 units).
+const trayTooltipMax = 120
+
+// trayLookLocked builds the tray tooltip (the running task, then every attention
+// text, sorted by key) and reports whether the icon should show the alert dot.
+func (h *Host) trayLookLocked() (string, bool) {
+	lines := []string{"ChemDesktop"}
+	if h.isProcessing && strings.TrimSpace(h.statusText) != "" {
+		line := strings.TrimSpace(h.statusText)
+		if h.progressPct > 0 && h.progressPct < 100 {
+			line += fmt.Sprintf(" (%.0f%%)", h.progressPct)
+		}
+		lines = append(lines, line)
+	}
+	keys := make([]string, 0, len(h.attention))
+	for k := range h.attention {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		lines = append(lines, h.attention[k])
+	}
+	tip := []rune(strings.Join(lines, "\n"))
+	if len(tip) > trayTooltipMax {
+		tip = append(tip[:trayTooltipMax-1], '…')
+	}
+	return string(tip), len(keys) > 0
 }
 
 func (h *Host) MarkUpdated() {
@@ -365,10 +412,6 @@ func (h *Host) setUpdateInfo(info UpdateInfo) {
 	h.stateMu.Lock()
 	h.updateInfo = info
 	h.stateMu.Unlock()
-}
-
-func (h *Host) UpdateTrayItem(id, title string, visible bool) {
-	h.tray.UpdateItem(id, title, visible)
 }
 
 func (h *Host) OpenBrowserURL(rawURL string) error {
@@ -886,7 +929,6 @@ func (h *Host) Run(ctx context.Context, initialDeepLink string) int {
 		}
 	}()
 
-	var reloadRequested atomic.Bool
 	if ShouldDisableTray(h.cfg.NoTray, runtime.GOOS, os.Getenv) {
 		if !h.cfg.NoTray && runtime.GOOS == "linux" && os.Getenv("CHEMDESKTOP_NO_TRAY") == "" {
 			log.Println("System tray disabled: no active desktop session detected (running headless).")
@@ -917,10 +959,6 @@ func (h *Host) Run(ctx context.Context, initialDeepLink string) int {
 				OpenApp: func() {
 					_ = OpenBrowserURL(h.auth.DashboardURL(h.baseURL))
 				},
-				ReloadApp: func() {
-					reloadRequested.Store(true)
-					cancel()
-				},
 				ExitApp: func() {
 					cancel()
 				},
@@ -941,14 +979,6 @@ func (h *Host) Run(ctx context.Context, initialDeepLink string) int {
 	auth.Cleanup()
 	if logCloser != nil {
 		_ = logCloser.Close()
-	}
-
-	if reloadRequested.Load() {
-		if exePath, exeErr := os.Executable(); exeErr == nil {
-			if startErr := exec.Command(exePath).Start(); startErr != nil {
-				fmt.Printf("Failed to reload ChemDesktop: %v\n", startErr)
-			}
-		}
 	}
 	return 0
 }

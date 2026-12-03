@@ -344,9 +344,53 @@ func UploadFileContext(ctx context.Context, uploadUrl string, filePath string, c
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("failed upload with status: %d", resp.StatusCode)
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return &UploadStatusError{Status: resp.StatusCode, Message: RedactSecrets(serverErrorMessage(raw), token)}
 	}
 
 	return nil
+}
+
+// UploadStatusError is an upload the server answered with a non-2xx status.
+// Message is the server's own explanation, if it gave a short one.
+type UploadStatusError struct {
+	Status  int
+	Message string
+}
+
+func (e *UploadStatusError) Error() string {
+	if e.Message == "" {
+		return fmt.Sprintf("failed upload with status: %d", e.Status)
+	}
+	return fmt.Sprintf("failed upload with status: %d (%s)", e.Status, e.Message)
+}
+
+// serverErrorMessage extracts a one-line explanation from an error response:
+// Chemotion ELN (Grape) answers {"error": "..."}; a short plain-text body is
+// used as is; anything else (an HTML error page, say) gives "".
+func serverErrorMessage(body []byte) string {
+	var msg string
+	var obj struct {
+		Error   any    `json:"error"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(body, &obj) == nil {
+		switch v := obj.Error.(type) {
+		case string:
+			msg = v
+		case nil:
+			msg = obj.Message
+		default:
+			if b, err := json.Marshal(v); err == nil {
+				msg = string(b)
+			}
+		}
+	} else if text := strings.TrimSpace(string(body)); text != "" && !strings.HasPrefix(text, "<") {
+		msg = text
+	}
+	msg = strings.Join(strings.Fields(msg), " ")
+	if r := []rune(msg); len(r) > 200 {
+		msg = string(r[:200]) + "…"
+	}
+	return msg
 }

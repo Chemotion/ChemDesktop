@@ -29,6 +29,7 @@ type Module struct {
 	pollMu  sync.Mutex
 	backoff map[string]backoffState
 	nowFn   func() time.Time
+	tray    *trayState
 
 	ctxMu  sync.RWMutex
 	modCtx context.Context
@@ -43,6 +44,7 @@ func New(host core.HostContext) *Module {
 		store:   NewStore(host.AppDataDir()),
 		backoff: make(map[string]backoffState),
 		nowFn:   time.Now,
+		tray:    newTrayState(),
 		modCtx:  context.Background(),
 	}
 }
@@ -63,28 +65,6 @@ func (m *Module) Meta() core.ModuleMeta {
 		Name:        "Notifications",
 		Description: "Durable desktop notifications from paired Chemotion ELN instances.",
 		Enabled:     config.IsModuleEnabled("notifications"),
-	}
-}
-
-func (m *Module) TrayActions() []core.TrayAction {
-	return []core.TrayAction{
-		{
-			ID:      "notifications.sync_now",
-			Title:   "Sync Notifications Now",
-			Tooltip: "Poll paired Chemotion ELN instances for new notifications",
-			OnClick: func(ctx context.Context) {
-				m.triggerPollAll(ctx, true)
-			},
-		},
-		{
-			ID:      "notifications.reconnect",
-			Title:   "Reconnect ELN",
-			Tooltip: "Re-authorize an expired Chemotion ELN notification token",
-			Hidden:  true,
-			OnClick: func(context.Context) {
-				_ = m.openFirstExpiredReconnectURL()
-			},
-		},
 	}
 }
 
@@ -151,7 +131,7 @@ func (m *Module) Pair(ctx context.Context, req PairRequest, pollNow bool) (confi
 	}
 
 	m.clearBackoff(id)
-	m.refreshReconnectTray()
+	m.refreshTray()
 	m.host.SetStatus("Paired notifications with "+prof.Name, 100, "", false)
 	m.host.MarkUpdated()
 	m.host.Notify("Paired with "+prof.Name, prof.Origin)
@@ -179,7 +159,7 @@ func (m *Module) Unpair(profileID string) error {
 	}
 	_ = m.store.DeleteProfileItems(profileID)
 	m.clearBackoff(profileID)
-	m.refreshReconnectTray()
+	m.refreshTray()
 	m.host.SetStatus("Unpaired notification profile", 100, "", false)
 	m.host.MarkUpdated()
 	return nil
@@ -225,15 +205,6 @@ func (m *Module) PollProfileNow(ctx context.Context, profileID string) bool {
 	return false
 }
 
-func (m *Module) triggerPollAll(_ context.Context, force bool) {
-	pollCtx := m.runtimeCtx()
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
-		m.PollAll(pollCtx, force)
-	}()
-}
-
 func expiredProfiles() []config.NotificationProfile {
 	nc := config.LoadNotificationConfig()
 	var expired []config.NotificationProfile
@@ -245,37 +216,13 @@ func expiredProfiles() []config.NotificationProfile {
 	return expired
 }
 
-func (m *Module) refreshReconnectTray() {
-	expired := expiredProfiles()
-	switch len(expired) {
-	case 0:
-		m.host.UpdateTrayItem("notifications.reconnect", "Reconnect ELN", false)
-	case 1:
-		m.host.UpdateTrayItem("notifications.reconnect", "Reconnect "+expired[0].Name, true)
-	default:
-		m.host.UpdateTrayItem("notifications.reconnect", fmt.Sprintf("Reconnect (%d ELNs)", len(expired)), true)
-	}
-}
-
-func (m *Module) openFirstExpiredReconnectURL() error {
-	expired := expiredProfiles()
-	switch len(expired) {
-	case 0:
-		return nil
-	case 1:
-		return m.host.OpenBrowserURL(pairPageURL(expired[0]))
-	default:
-		return m.host.OpenModuleTab("notifications")
-	}
-}
-
 func (m *Module) Start(ctx context.Context) error {
 	modCtx, cancel := context.WithCancel(ctx)
 	m.ctxMu.Lock()
 	m.modCtx = modCtx
 	m.cancel = cancel
 	m.ctxMu.Unlock()
-	m.refreshReconnectTray()
+	m.refreshTray()
 
 	m.wg.Add(1)
 	go func() {
@@ -441,6 +388,7 @@ func (m *Module) handleAck(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Failed to update notifications", http.StatusInternalServerError)
 			return
 		}
+		m.refreshUnreadTray()
 		m.host.MarkUpdated()
 		w.WriteHeader(http.StatusOK)
 		return
@@ -455,6 +403,7 @@ func (m *Module) handleAck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if changed {
+		m.refreshUnreadTray()
 		m.host.MarkUpdated()
 	}
 	w.WriteHeader(http.StatusOK)
@@ -484,6 +433,7 @@ func (m *Module) handleOpenItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_, _ = m.store.MarkRead(item.ProfileID, item.ID)
+	m.refreshUnreadTray()
 	m.host.MarkUpdated()
 
 	target, urlErr := resolveSameOriginItemURL(item.Origin, item.URL)

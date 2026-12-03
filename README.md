@@ -19,7 +19,7 @@
 - **Zero-Build Vanilla JS UI**: Embedded SPA (`frontend/shell.js`, `frontend/modules/*.js`) with dynamic `/modules/<id>/` tab mounts, `#<module>` deep tab focus, zero `innerHTML`, and `node --test` coverage (`tests/frontend/helpers.test.mjs`).
 - **Portable Settings**: Export/import theme, module enable flags, file handlers, and poll interval via clipboard JSON (`schemaVersion: 1`) without machine paths or ELN tokens.
 - **Passive Update Indicator**: Checks GitHub Releases once every 24h (`--disable-update-check` / `--enable-update-check` / `CHEMDESKTOP_DISABLE_UPDATE_CHECK=1`) and colors the header version pill **red** (major/minor behind) or **yellow** (patch behind).
-- **System Tray & Native Packaging**: System tray (`Open ChemDesktop`, **Upload & Delete**, **Upload & Keep**, **Sync Notifications Now**, conditional **Reconnect \<ELN\>**, **Reload ChemDesktop**, **Quit ChemDesktop**), `--no-tray` / `CHEMDESKTOP_NO_TRAY=1`, plus Linux `.deb`/`.rpm`, Windows `.msi`, and macOS `.app`/`.dmg`.
+- **System Tray & Native Packaging**: System tray with an alert dot and a tooltip listing what is waiting, and a short menu (`Open ChemDesktop`; **_N_ unread notifications**, **Reconnect \<ELN\>** and **Upload _N_ edited files** only when needed; **Quit ChemDesktop**); modules add entries via `TrayActions` and raise items with `SetAttention`, `--no-tray` / `CHEMDESKTOP_NO_TRAY=1`, plus Linux `.deb`/`.rpm`, Windows `.msi`, and macOS `.app`/`.dmg`.
 
 ---
 

@@ -20,15 +20,29 @@ type ModuleMeta struct {
 	StyleURL    string `json:"styleUrl,omitempty"`
 }
 
-// TrayAction declares a static system tray slot owned by a module.
-// All slots are pre-allocated at tray initialization and may be shown/hidden or
-// retitled at runtime via HostContext.UpdateTrayItem.
+// TrayAction declares a system tray menu entry owned by a module.
+//
+// Modules register entries by returning them from Module.TrayActions. The tray
+// menu is: "Open ChemDesktop", then every module's entries in module order, then
+// a separator and "Quit ChemDesktop". Keep the menu short: offer an entry only
+// for something the user must act on now (Hidden: true, then Show it through its
+// Item when it applies), and leave routine actions to the module's tab in the app.
+//
+// All entries are created when the tray starts (adding and removing items at
+// runtime is unreliable on Linux and macOS trays). To show, hide, retitle or grey
+// out an entry later, give it an Item and change it through that handle. A
+// variable number of entries (one per account, say) is a fixed number of hidden
+// slots, each with its own Item.
 type TrayAction struct {
-	ID      string
 	Title   string
 	Tooltip string
 	Hidden  bool
+	// Item, if set, is the handle for changing this entry at runtime.
+	Item *TrayItem
+	// OnClick runs when the entry is clicked. Ignored when Children is set.
 	OnClick func(ctx context.Context)
+	// Children, if set, turn the entry into a submenu (one level deep).
+	Children []TrayAction
 }
 
 // StatusSnapshot holds a point-in-time snapshot of footer status and update state.
@@ -57,7 +71,11 @@ type HostContext interface {
 	SetStatus(statusText string, progressPct float64, progressText string, isProcessing bool)
 	MarkUpdated()
 	StatusSnapshot() StatusSnapshot
-	UpdateTrayItem(id, title string, visible bool)
+	// SetAttention raises (text non-empty) or clears (text empty) something the
+	// user should act on, under a key the module owns ("<moduleID>.<name>"). While
+	// anything is raised the tray icon carries an alert dot, and the tray tooltip
+	// lists every raised text, so hovering the icon tells the user what is waiting.
+	SetAttention(key, text string)
 	OpenBrowserURL(rawURL string) error
 	OpenModuleTab(moduleID string) error
 }
