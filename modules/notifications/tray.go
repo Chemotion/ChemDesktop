@@ -31,6 +31,10 @@ type trayState struct {
 
 	mu      sync.Mutex
 	targets []config.NotificationProfile // ELN behind each slot, in slot order
+
+	// refreshMu serializes each refresh from reading the state to applying it:
+	// polls run in parallel, and a refresh that read earlier must not apply last.
+	refreshMu sync.Mutex
 }
 
 func newTrayState() *trayState {
@@ -92,6 +96,8 @@ func (m *Module) refreshTray() {
 }
 
 func (m *Module) refreshUnreadTray() {
+	m.tray.refreshMu.Lock()
+	defer m.tray.refreshMu.Unlock()
 	items, err := m.store.List()
 	if err != nil {
 		return
@@ -117,6 +123,8 @@ func (m *Module) refreshUnreadTray() {
 }
 
 func (m *Module) refreshReconnectTray() {
+	m.tray.refreshMu.Lock()
+	defer m.tray.refreshMu.Unlock()
 	expired := expiredProfiles()
 	ts := m.tray
 

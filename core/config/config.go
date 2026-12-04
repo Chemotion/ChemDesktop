@@ -744,7 +744,6 @@ func NormalizeExtension(ext string) (string, error) {
 	return ext, nil
 }
 
-// ValidateExecutable validates an executable path or command name and resolves it.
 // UnquotePath trims whitespace and one pair of matching surrounding quotes,
 // as Windows "Copy as path" (Ctrl+Shift+C) adds them.
 func UnquotePath(p string) string {
@@ -755,6 +754,7 @@ func UnquotePath(p string) string {
 	return p
 }
 
+// ValidateExecutable validates an executable path or command name and resolves it.
 func ValidateExecutable(execPath string) (string, error) {
 	execPath = UnquotePath(execPath)
 	if execPath == "" {

@@ -19,12 +19,22 @@ func TestTrayUploadEntryFollowsEditedFiles(t *testing.T) {
 		t.Fatalf("TrayActions = %+v; want one hidden upload submenu with two children", acts)
 	}
 
-	add := func(id float64, edited, created, kept bool) {
+	file := func() string {
 		t.Helper()
-		if err := db.AppendDownload(db.DownloadModel{FileId: id, FileName: "f", FilePath: t.TempDir() + "/f",
+		p := t.TempDir() + "/f"
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	add := func(id float64, edited, created, kept bool) string {
+		t.Helper()
+		p := file()
+		if err := db.AppendDownload(db.DownloadModel{FileId: id, FileName: "f", FilePath: p,
 			IsEdited: edited, IsCreated: created, IsKept: kept, Exp: time.Now().Add(time.Hour).Unix()}); err != nil {
 			t.Fatal(err)
 		}
+		return p
 	}
 	check := func(wantTitle string, wantVisible, wantEnabled bool, wantAttention string) {
 		t.Helper()
@@ -54,6 +64,15 @@ func TestTrayUploadEntryFollowsEditedFiles(t *testing.T) {
 	mod.refreshUploadTray()
 	check("Upload 2 edited files", true, true, "2 edited files to upload")
 
+	// A new file deleted again keeps IsCreated until the next scan, but upload
+	// all skips it, so the tray does not count it.
+	gone := add(6, false, true, false)
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	mod.refreshUploadTray()
+	check("Upload 2 edited files", true, true, "2 edited files to upload")
+
 	// A transfer greys the entry out until it ends.
 	if !mod.tryLockTransfer() {
 		t.Fatal("tryLockTransfer failed")
@@ -66,7 +85,7 @@ func TestTrayUploadEntryFollowsEditedFiles(t *testing.T) {
 	check("Upload 2 edited files", true, true, "2 edited files to upload")
 
 	// An edited file whose upload link has expired is not counted, but raised.
-	if err := db.AppendDownload(db.DownloadModel{FileId: 5, FileName: "f", FilePath: t.TempDir() + "/f",
+	if err := db.AppendDownload(db.DownloadModel{FileId: 5, FileName: "f", FilePath: file(),
 		IsEdited: true, Exp: time.Now().Add(-time.Minute).Unix()}); err != nil {
 		t.Fatal(err)
 	}

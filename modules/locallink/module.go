@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -105,8 +106,8 @@ const (
 )
 
 // uploadCounts reports how many tracked files an "upload all" would send (edited
-// or newly created, not kept, upload link still valid) and how many edited files
-// can no longer be uploaded because their link has expired.
+// or newly created, not kept, upload link still valid, file still there) and how
+// many edited files can no longer be uploaded because their link has expired.
 func uploadCounts() (ready, expired int) {
 	list, err := db.LoadDownloads()
 	if err != nil {
@@ -114,6 +115,11 @@ func uploadCounts() (ready, expired int) {
 	}
 	for _, item := range list {
 		if item.IsKept || !(item.IsEdited || item.IsCreated) {
+			continue
+		}
+		// A deleted new file keeps IsCreated until the next scan; upload all
+		// skips it (it cannot be read), so the tray must not offer it either.
+		if _, err := os.Stat(item.FilePath); err != nil {
 			continue
 		}
 		if uploadLinkExpired(item) {
@@ -137,11 +143,12 @@ type trayUploadState struct {
 // is greyed out. The count is also raised as attention (tray tooltip and alert
 // dot). Nothing is sent when the state is unchanged.
 func (m *Module) refreshUploadTray() {
-	ready, expired := uploadCounts()
-	st := trayUploadState{count: ready, expired: expired, busy: m.transferring.Load()}
-
+	// Read under the lock too: a refresh that read before a concurrent one
+	// (e.g. busy=true just before the transfer ended) must not apply after it.
 	m.trayMu.Lock()
 	defer m.trayMu.Unlock()
+	ready, expired := uploadCounts()
+	st := trayUploadState{count: ready, expired: expired, busy: m.transferring.Load()}
 	if m.trayShown != nil && *m.trayShown == st {
 		return
 	}
