@@ -4,11 +4,20 @@ Welcome! **ChemDesktop** is licensed under the **MIT License** ([`LICENSE`](LICE
 
 ---
 
+## Branching & Pull Request Workflow
+
+- **Feature & integration PRs**: Open all pull requests against the active release development branch (currently **`v0.2`**), not `main`.
+- **Protected `main`**: `main` requires passing CI (`ubuntu-latest`, `macos-latest`, `windows-latest`) and `CODEOWNERS` review (`@harivyasi`, `@StarmanMartin`). The active release branch is merged into `main` when ready to cut a release.
+- **Releases**: GitHub Releases are created **only** from `v*` tags pointing to commits on `main` (enforced by [`.github/workflows/release.yml`](.github/workflows/release.yml)).
+- **Before every release**, upgrade fully on the release branch: Go in `go.mod` to the latest patch release, all dependencies (`go get -u ./...` then `go mod tidy`) and the GitHub Actions used in the workflows. Then `govulncheck ./...` must report no vulnerabilities affecting the code, and the full test suite must pass.
+
+---
+
 ## Modular Architecture
 
 ChemDesktop compiles functional modules into a single cross-platform binary managed by `core.Host`:
 
-- `core/` — Shared BFF server (`127.0.0.1:41937`), per-run pairing auth (`session.token` + `HttpOnly; SameSite=Strict` cookie), CSRF guard, custom institutional CA TLS transport, Viper/Cobra/Charm CLI & logging, system tray, and update checker.
+- `core/` — Shared BFF server (`127.0.0.1:24363`), per-run pairing auth (`session.token` + `HttpOnly; SameSite=Strict` cookie), CSRF guard, custom institutional CA TLS transport, Viper/Cobra/Charm CLI & logging, system tray, and update checker.
 - `core/config/` — Atomic `config.json` (`schemaVersion: 1`), `GetModuleDataDir(id)` (`<AppDataDir>/modules/<id>`), open per-module config (`LoadModuleConfig` / `SaveModuleConfig` / `IsModuleEnabled` / `SetModuleEnabled`), shared `ELNProfile` registry, and `0600` isolated `TokenStore` (`secrets.json`).
 - `modules/locallink/` — Chemotion ELN file download/upload & SHA-256 edit monitor.
 - `modules/notifications/` — Stateless HTTPS notification polling & coalesced desktop notifications.

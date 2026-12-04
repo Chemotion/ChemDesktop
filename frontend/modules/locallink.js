@@ -7,22 +7,30 @@
     getFileIconInfo,
     computeExpirationBadge,
     parseArgsString,
+    unquotePath,
     formatArgsString,
-    unwrapHandlersResponse
+    unwrapHandlersResponse,
+    formatElnPath,
+    displayOrigin,
+    fileStatus,
+    countUploads,
+    formatRelativeTime
   } = root.ChemDesktopHelpers;
 
   const shell = root.ChemDesktopShell;
 
-  document.addEventListener('DOMContentLoaded', () => {
-    const handlersBtn = document.getElementById('handlers-btn');
-    const uploadDeleteBtn = document.getElementById('upload-delete-btn');
-    const uploadAllBtn = document.getElementById('upload-all-btn');
-    const scanFolderBtn = document.getElementById('scan-folder-btn');
-    const clearAllBtn = document.getElementById('clear-all-btn');
+  const COLLAPSED_KEY = 'chemdesktop.locallink.collapsed';
 
+  document.addEventListener('DOMContentLoaded', () => {
+    const uploadBtn = document.getElementById('upload-btn');
+    const uploadBtnLabel = document.getElementById('upload-btn-label');
+    const moreBtn = document.getElementById('files-more-btn');
+    const summaryChip = document.getElementById('files-summary');
+    const expiredNotice = document.getElementById('expired-notice');
+
+    const viewport = document.getElementById('files-viewport');
     const treeContainer = document.getElementById('tree-container');
     const emptyState = document.getElementById('empty-state');
-    const contextMenu = document.getElementById('context-menu');
 
     const handlersModal = document.getElementById('handlers-modal');
     const handlersList = document.getElementById('handlers-list');
@@ -34,33 +42,81 @@
     const handlersSaveBtn = document.getElementById('handlers-save-btn');
 
     let activeFile = null;
-    let hasFiles = false;
+    let lastGroups = [];
+    let counts = { total: 0, ready: 0, expired: 0 };
 
-    function syncToolbarButtons() {
+    const collapsed = new Set((() => {
+      try { return JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '[]'); } catch { return []; }
+    })());
+    function toggleCollapsed(key) {
+      if (collapsed.has(key)) collapsed.delete(key); else collapsed.add(key);
+      try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed])); } catch { /* private mode */ }
+      renderTree(lastGroups);
+    }
+
+    const nowSec = () => Math.floor(Date.now() / 1000);
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+    // Toolbar: one primary "Upload N edited files" (only when there are any),
+    // and a ⋯ menu for the rarely needed actions.
+    function syncToolbar() {
       const busy = shell.isProcessing();
-      if (uploadDeleteBtn) uploadDeleteBtn.disabled = !hasFiles || busy;
-      if (uploadAllBtn) uploadAllBtn.disabled = !hasFiles || busy;
-      if (clearAllBtn) clearAllBtn.disabled = !hasFiles || busy;
-      if (scanFolderBtn) scanFolderBtn.disabled = busy;
+      uploadBtn.classList.toggle('hidden', counts.ready === 0);
+      uploadBtn.disabled = busy;
+      uploadBtnLabel.textContent = counts.ready === 1 ? 'Upload 1 edited file' : `Upload ${counts.ready} edited files`;
+      uploadBtn.title = busy ? 'Wait for the current transfer to finish' : 'Upload the edited files back to Chemotion ELN';
+
+      summaryChip.classList.toggle('hidden', counts.total === 0);
+      summaryChip.textContent = plural(counts.total, 'file', 'files');
+
+      expiredNotice.classList.toggle('hidden', counts.expired === 0);
+      if (counts.expired > 0) {
+        expiredNotice.textContent = counts.expired === 1
+          ? 'The upload link of 1 edited file has expired, so its changes cannot be uploaded. ' +
+            'Open it again from Chemotion ELN to get a new copy with a new link (this copy stays here), then copy your changes into it.'
+          : `The upload links of ${counts.expired} edited files have expired, so their changes cannot be uploaded. ` +
+            'Open them again from Chemotion ELN to get new copies with new links (these copies stay here), then copy your changes into them.';
+      }
     }
 
-    function applyExpirationBadge(badgeEl, expSec, nowSec = Math.floor(Date.now() / 1000)) {
-      const info = computeExpirationBadge(expSec, nowSec);
-      badgeEl.dataset.exp = info.expStr;
-      badgeEl.classList.remove('time-ok', 'time-warning', 'time-expired');
-      badgeEl.textContent = info.text;
-      badgeEl.classList.add(info.className);
-      badgeEl.title = info.title;
+    function uploadAll(role) {
+      const q = role === 'delete' ? '?role=delete' : '';
+      shell.runAction(`/api/modules/locallink/upload-all${q}`, { method: 'POST' }, 'Upload failed');
     }
 
-    function refreshExpirationBadges() {
-      const nowSec = Math.floor(Date.now() / 1000);
-      document.querySelectorAll('.time-badge[data-exp]').forEach(badge => {
-        const expSec = Number(badge.dataset.exp);
-        if (Number.isFinite(expSec) && expSec > 0) {
-          applyExpirationBadge(badge, expSec, nowSec);
-        }
-      });
+    function uploadOne(file, role) {
+      const q = role === 'delete' ? 'role=delete&' : '';
+      shell.runAction(`/api/modules/locallink/upload?${q}fileId=${encodeURIComponent(file.FileId)}`, { method: 'POST' }, 'Upload failed');
+    }
+
+    function uploadChoices(onKeep, onDelete) {
+      return [
+        { label: 'Upload and keep local copies', onSelect: onKeep },
+        { label: 'Upload and delete local copies', onSelect: onDelete }
+      ];
+    }
+
+    // The list scrolls inside its card: fade its lower edge while more is below.
+    function syncScrollCue() {
+      const more = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 4;
+      viewport.classList.toggle('more-below', more);
+    }
+    viewport.addEventListener('scroll', syncScrollCue, { passive: true });
+    window.addEventListener('resize', syncScrollCue);
+
+    function render(groups) {
+      lastGroups = Array.isArray(groups) ? groups : [];
+      counts = countUploads(lastGroups, nowSec());
+      syncToolbar();
+      if (counts.total === 0) {
+        activeFile = null;
+        treeContainer.replaceChildren();
+        emptyState.classList.remove('hidden');
+      } else {
+        emptyState.classList.add('hidden');
+        renderTree(lastGroups);
+      }
+      syncScrollCue();
     }
 
     function fetchDownloads() {
@@ -69,30 +125,8 @@
           if (!r.ok) throw new Error('Downloads request failed');
           return r.json();
         })
-        .then(data => {
-          hasFiles = Array.isArray(data) && data.some(g =>
-            (Array.isArray(g.files) && g.files.length > 0) ||
-            (Array.isArray(g.folders) && g.folders.some(f => Array.isArray(f.files) && f.files.length > 0))
-          );
-          syncToolbarButtons();
-
-          if (!hasFiles) {
-            activeFile = null;
-            treeContainer.replaceChildren();
-            emptyState.classList.remove('hidden');
-            return;
-          }
-
-          emptyState.classList.add('hidden');
-          renderTree(data);
-        })
-        .catch(() => {
-          hasFiles = false;
-          activeFile = null;
-          syncToolbarButtons();
-          treeContainer.replaceChildren();
-          emptyState.classList.remove('hidden');
-        });
+        .then(render)
+        .catch(() => render([]));
     }
 
     function createRowActionBtn(iconType, title, extraClass, onClick) {
@@ -114,49 +148,56 @@
       shell.runAction(`/api/modules/locallink/open?path=${encodeURIComponent(filePath)}`, { method: 'POST' }, 'Failed to open file');
     }
 
-    function triggerContextAction(action, file) {
-      if (action === 'open-file') {
-        openFile(file.FilePath);
-      } else if (action === 'open-dir') {
-        shell.runAction(`/api/modules/locallink/open-dir?path=${encodeURIComponent(file.FilePath)}`, { method: 'POST' }, 'Failed to open directory');
-      } else if (action === 'set-handler') {
-        const ext = getFileExtension(file && file.FileName);
-        openHandlersModal(ext ? '.' + ext : '');
-      } else if (action === 'upload-keep') {
-        shell.runAction(`/api/modules/locallink/upload?fileId=${encodeURIComponent(file.FileId)}`, { method: 'POST' }, 'Upload failed');
-      } else if (action === 'upload-delete') {
-        shell.runAction(`/api/modules/locallink/upload?role=delete&fileId=${encodeURIComponent(file.FileId)}`, { method: 'POST' }, 'Upload failed');
-      } else if (action === 'duplicate') {
-        shell.runAction(`/api/modules/locallink/duplicate?fileId=${encodeURIComponent(file.FileId)}`, { method: 'POST' }, 'Duplicate failed');
-      } else if (action === 'delete') {
-        shell.runAction(`/api/modules/locallink/delete?fileId=${encodeURIComponent(file.FileId)}`, { method: 'POST' }, 'Delete failed');
+    function openFolder(filePath) {
+      shell.runAction(`/api/modules/locallink/open-dir?path=${encodeURIComponent(filePath)}`, { method: 'POST' }, 'Failed to open folder');
+    }
+
+    function fileMenuItems(file) {
+      const st = fileStatus(file, nowSec());
+      const items = [
+        { label: 'Open file', onSelect: () => openFile(file.FilePath) },
+        { label: 'Open containing folder', onSelect: () => openFolder(file.FilePath) },
+        { label: 'Set default application…', onSelect: () => {
+          const ext = getFileExtension(file && file.FileName);
+          openHandlersModal(ext ? '.' + ext : '');
+        } },
+        'divider'
+      ];
+      if (st.uploadable) {
+        items.push(...uploadChoices(() => uploadOne(file, ''), () => uploadOne(file, 'delete')), 'divider');
+      } else if (st.key === 'expired') {
+        items.push({ label: 'Upload link expired', disabled: true, title: st.title }, 'divider');
       }
+      items.push(
+        { label: 'Duplicate file', onSelect: () => shell.runAction(`/api/modules/locallink/duplicate?fileId=${encodeURIComponent(file.FileId)}`, { method: 'POST' }, 'Duplicate failed') },
+        'divider',
+        { label: 'Delete file locally', danger: true, onSelect: () => confirmDelete(file, st) }
+      );
+      return items;
     }
 
-    function showContextMenu(x, y, file) {
-      contextMenu.style.left = x + 'px';
-      contextMenu.style.top = y + 'px';
-      contextMenu.classList.remove('hidden');
-
-      const rect = contextMenu.getBoundingClientRect();
-      const margin = 8;
-      const maxX = Math.max(margin, window.innerWidth - rect.width - margin);
-      const maxY = Math.max(margin, window.innerHeight - rect.height - margin);
-      contextMenu.style.left = Math.max(margin, Math.min(x, maxX)) + 'px';
-      contextMenu.style.top = Math.max(margin, Math.min(y, maxY)) + 'px';
-
-      contextMenu.onclick = (e) => {
-        const item = e.target.closest('.menu-item');
-        const action = item ? item.dataset.action : null;
-        if (!action) return;
-        contextMenu.classList.add('hidden');
-        triggerContextAction(action, file);
-      };
+    function confirmDelete(file, st) {
+      const doDelete = () => shell.runAction(`/api/modules/locallink/delete?fileId=${encodeURIComponent(file.FileId)}`, { method: 'POST' }, 'Delete failed');
+      if (!st.uploadable && st.key !== 'expired') {
+        doDelete();
+        return;
+      }
+      shell.openModal({
+        action: 'delete-file',
+        title: 'Delete edited file?',
+        desc: `"${file.FileName}" has changes that are not in Chemotion ELN. Deleting it here loses them.`,
+        confirmText: 'Delete',
+        onConfirm: async () => {
+          shell.closeModal();
+          await doDelete();
+        }
+      });
     }
 
-    function createFileRow(file, isSelected = false) {
+    function createFileRow(file, isSelected) {
+      const st = fileStatus(file, nowSec());
       const row = document.createElement('div');
-      row.className = isSelected ? 'file-item selected' : 'file-item';
+      row.className = 'file-item' + (isSelected ? ' selected' : '') + ` status-${st.key}`;
       row.dataset.fileId = file.FileId;
       row.title = file.FilePath || file.FileName;
 
@@ -170,8 +211,9 @@
       row.addEventListener('dblclick', () => openFile(file.FilePath));
       row.addEventListener('contextmenu', (e) => {
         e.preventDefault();
+        e.stopPropagation();
         selectRow();
-        showContextMenu(e.clientX, e.clientY, file);
+        shell.showMenu(e.clientX, e.clientY, fileMenuItems(file));
       });
 
       const iconInfo = getFileIconInfo(file.FileName);
@@ -183,153 +225,142 @@
       const detailsCol = document.createElement('div');
       detailsCol.className = 'file-details';
 
-      const nameSpan = document.createElement('span');
-      nameSpan.className = 'file-name';
-      nameSpan.textContent = file.FileName;
-      detailsCol.appendChild(nameSpan);
+      // The name opens the file: the most common action is one click away.
+      const nameBtn = document.createElement('button');
+      nameBtn.type = 'button';
+      nameBtn.className = 'file-name';
+      nameBtn.textContent = file.FileName;
+      nameBtn.title = `Open ${file.FileName}`;
+      nameBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectRow();
+        openFile(file.FilePath);
+      });
+      nameBtn.addEventListener('dblclick', (e) => e.stopPropagation());
+      detailsCol.appendChild(nameBtn);
 
       const metaDiv = document.createElement('div');
       metaDiv.className = 'file-meta';
-
-      const sizeSpan = document.createElement('span');
-      sizeSpan.textContent = file.FileSize || '0 B';
-      metaDiv.appendChild(sizeSpan);
-
-      const separator = document.createElement('span');
-      separator.textContent = '•';
-      metaDiv.appendChild(separator);
-
-      const originSpan = document.createElement('span');
-      originSpan.textContent = file.Origin || 'Unknown';
-      metaDiv.appendChild(originSpan);
-
-      const badgeContainer = document.createElement('div');
-      badgeContainer.className = 'badge-container';
-
-      if (file.IsEdited) {
-        const b = document.createElement('span');
-        b.className = 'badge edited';
-        b.textContent = 'Edited';
-        badgeContainer.appendChild(b);
+      const addMeta = (text, title, cls) => {
+        const span = document.createElement('span');
+        span.textContent = text;
+        if (title) span.title = title;
+        if (cls) span.className = cls;
+        metaDiv.appendChild(span);
+      };
+      addMeta(file.FileSize || '0 B');
+      if (file.FileDownloadTimeStamp) {
+        const d = new Date(file.FileDownloadTimeStamp);
+        if (!Number.isNaN(d.getTime())) {
+          addMeta(`downloaded ${formatRelativeTime(file.FileDownloadTimeStamp)}`, `Downloaded ${d.toLocaleString()}`);
+        }
       }
-      if (file.IsKept) {
-        const b = document.createElement('span');
-        b.className = 'badge kept';
-        b.textContent = 'Kept';
-        badgeContainer.appendChild(b);
+      // Time left to upload, only where there is something to upload.
+      if (st.uploadable && file.Exp > 0) {
+        const info = computeExpirationBadge(file.Exp, nowSec());
+        if (info.className !== 'time-expired') {
+          addMeta(`upload link: ${info.text}`, info.title, info.className === 'time-warning' ? 'meta-warning' : '');
+        }
       }
-      if (file.IsCreated) {
-        const b = document.createElement('span');
-        b.className = 'badge created';
-        b.textContent = 'Created';
-        badgeContainer.appendChild(b);
-      }
-      if (!file.IsKept && file.Exp > 0) {
-        const tb = document.createElement('span');
-        tb.className = 'badge time-badge';
-        applyExpirationBadge(tb, file.Exp);
-        badgeContainer.appendChild(tb);
-      }
-
-      metaDiv.appendChild(badgeContainer);
       detailsCol.appendChild(metaDiv);
       row.appendChild(detailsCol);
 
-      const dateCol = document.createElement('div');
-      dateCol.className = 'file-actions';
+      const right = document.createElement('div');
+      right.className = 'file-actions';
 
-      const rowActions = document.createElement('div');
-      rowActions.className = 'row-actions';
-      rowActions.appendChild(createRowActionBtn('open-external', 'Open file', '', () => openFile(file.FilePath)));
-      rowActions.appendChild(createRowActionBtn('folder-dir', 'Open containing folder', '', () => {
-        shell.runAction(`/api/modules/locallink/open-dir?path=${encodeURIComponent(file.FilePath)}`, { method: 'POST' }, 'Failed to open directory');
-      }));
-      if (!file.IsKept && (file.IsEdited || file.IsCreated)) {
-        rowActions.appendChild(createRowActionBtn('upload', 'Upload & delete locally', '', () => {
-          shell.runAction(`/api/modules/locallink/upload?role=delete&fileId=${encodeURIComponent(file.FileId)}`, { method: 'POST' }, 'Upload failed');
+      const pill = document.createElement('span');
+      pill.className = `status-pill ${st.className}`;
+      pill.textContent = st.label;
+      pill.title = st.title;
+      right.appendChild(pill);
+
+      if (st.uploadable) {
+        right.appendChild(createRowActionBtn('upload', 'Upload this file', '', (_e, btn) => {
+          selectRow();
+          shell.showMenuBelow(btn, uploadChoices(() => uploadOne(file, ''), () => uploadOne(file, 'delete')));
         }));
       }
-      rowActions.appendChild(createRowActionBtn('trash', 'Delete file locally', 'danger', () => {
-        shell.runAction(`/api/modules/locallink/delete?fileId=${encodeURIComponent(file.FileId)}`, { method: 'POST' }, 'Delete failed');
-      }));
-      rowActions.appendChild(createRowActionBtn('more-vertical', 'More actions', '', (_e, btn) => {
+      right.appendChild(createRowActionBtn('more-vertical', 'More actions', '', (_e, btn) => {
         selectRow();
-        const rect = btn.getBoundingClientRect();
-        showContextMenu(rect.right - 200, rect.bottom + 4, file);
+        shell.showMenuBelow(btn, fileMenuItems(file));
       }));
-      dateCol.appendChild(rowActions);
-
-      const dateSpan = document.createElement('span');
-      dateSpan.className = 'file-date';
-      if (file.FileDownloadTimeStamp) {
-        const d = new Date(file.FileDownloadTimeStamp);
-        dateSpan.textContent = d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      }
-      dateCol.appendChild(dateSpan);
-      row.appendChild(dateCol);
+      row.appendChild(right);
       return row;
+    }
+
+    function groupHeader(className, key, iconType, text, count, title) {
+      const header = document.createElement('button');
+      header.type = 'button';
+      header.className = className;
+      const isCollapsed = collapsed.has(key);
+      header.setAttribute('aria-expanded', String(!isCollapsed));
+      if (title) header.title = title;
+      const chevron = shell.createSvg('chevron');
+      chevron.classList.add('chevron');
+      header.appendChild(chevron);
+      header.appendChild(shell.createSvg(iconType));
+      const label = document.createElement('span');
+      label.className = 'group-label';
+      label.textContent = text;
+      header.appendChild(label);
+      const c = document.createElement('span');
+      c.className = 'group-count';
+      c.textContent = String(count);
+      header.appendChild(c);
+      header.addEventListener('click', () => toggleCollapsed(key));
+      return header;
     }
 
     function renderTree(groups) {
       const selectedId = activeFile ? activeFile.FileId : null;
       let nextActiveFile = null;
       const fragment = document.createDocumentFragment();
+      const addRows = (container, files) => {
+        files.forEach(file => {
+          const isSelected = selectedId !== null && file.FileId === selectedId;
+          if (isSelected) nextActiveFile = file;
+          container.appendChild(createFileRow(file, isSelected));
+        });
+      };
 
       groups.forEach(g => {
-        const originCard = document.createElement('div');
+        const rootFiles = Array.isArray(g.files) ? g.files : [];
+        const folders = (Array.isArray(g.folders) ? g.folders : []).filter(f => Array.isArray(f.files) && f.files.length > 0);
+        const total = rootFiles.length + folders.reduce((n, f) => n + f.files.length, 0);
+        if (total === 0) return;
+
+        const originCard = document.createElement('section');
         originCard.className = 'origin-group';
+        const originKey = 'o:' + g.origin;
+        originCard.appendChild(groupHeader('origin-header', originKey, 'server', displayOrigin(g.origin), total, g.origin));
 
-        const header = document.createElement('div');
-        header.className = 'origin-header';
-        header.appendChild(shell.createSvg('folder'));
-
-        const nameSpan = document.createElement('span');
-        nameSpan.textContent = g.origin;
-        header.appendChild(nameSpan);
-        originCard.appendChild(header);
-
-        if (g.files && g.files.length > 0) {
-          const rootFiles = document.createElement('div');
-          rootFiles.className = 'origin-files';
-          g.files.forEach(file => {
-            const isSelected = selectedId !== null && file.FileId === selectedId;
-            if (isSelected) nextActiveFile = file;
-            rootFiles.appendChild(createFileRow(file, isSelected));
-          });
-          originCard.appendChild(rootFiles);
-        }
-
-        if (g.folders && g.folders.length > 0) {
-          g.folders.forEach(fold => {
+        if (!collapsed.has(originKey)) {
+          if (rootFiles.length > 0) {
+            const rootList = document.createElement('div');
+            rootList.className = 'origin-files';
+            addRows(rootList, rootFiles);
+            originCard.appendChild(rootList);
+          }
+          folders.forEach(fold => {
             const folderDiv = document.createElement('div');
             folderDiv.className = 'folder-group';
-
-            const foldHeader = document.createElement('div');
-            foldHeader.className = 'folder-header';
-            foldHeader.appendChild(shell.createSvg('folder-open'));
-
-            const foldName = document.createElement('span');
-            foldName.textContent = fold.name + ` (${fold.files ? fold.files.length : 0})`;
-            foldHeader.appendChild(foldName);
-            folderDiv.appendChild(foldHeader);
-
-            const foldFiles = document.createElement('div');
-            foldFiles.className = 'folder-files';
-            fold.files.forEach(file => {
-              const isSelected = selectedId !== null && file.FileId === selectedId;
-              if (isSelected) nextActiveFile = file;
-              foldFiles.appendChild(createFileRow(file, isSelected));
-            });
-            folderDiv.appendChild(foldFiles);
+            const folderKey = 'f:' + g.origin + '|' + fold.name;
+            folderDiv.appendChild(groupHeader('folder-header', folderKey, 'folder', formatElnPath(fold.name) || fold.name, fold.files.length, fold.name));
+            if (!collapsed.has(folderKey)) {
+              const list = document.createElement('div');
+              list.className = 'folder-files';
+              addRows(list, fold.files);
+              folderDiv.appendChild(list);
+            }
             originCard.appendChild(folderDiv);
           });
         }
-
         fragment.appendChild(originCard);
       });
 
       activeFile = nextActiveFile;
       treeContainer.replaceChildren(fragment);
+      syncScrollCue();
     }
 
     // Default Applications modal
@@ -473,40 +504,41 @@
       handlersModal.classList.add('hidden');
     }
 
-    document.addEventListener('click', (e) => {
-      if (!contextMenu.contains(e.target)) {
-        contextMenu.classList.add('hidden');
-      }
-    });
-
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        contextMenu.classList.add('hidden');
-        if (!handlersModal.classList.contains('hidden') && !handlersSaveBtn.disabled) {
-          closeHandlersModal();
-        }
+      if (e.key === 'Escape' && !handlersModal.classList.contains('hidden') && !handlersSaveBtn.disabled) {
+        closeHandlersModal();
       }
     });
 
-    uploadDeleteBtn.addEventListener('click', () => {
-      shell.runAction('/api/modules/locallink/upload-all?role=delete', { method: 'POST' }, 'Upload failed');
+    uploadBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (uploadBtn.disabled) return;
+      shell.showMenuBelow(uploadBtn, uploadChoices(() => uploadAll(''), () => uploadAll('delete')));
     });
 
-    uploadAllBtn.addEventListener('click', () => {
-      shell.runAction('/api/modules/locallink/upload-all', { method: 'POST' }, 'Upload failed');
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const busy = shell.isProcessing();
+      shell.showMenuBelow(moreBtn, [
+        { label: 'Scan download folder for new files', disabled: busy,
+          title: 'Add files that were copied into the download folder to this list',
+          onSelect: () => shell.runAction('/api/modules/locallink/scan', { method: 'POST' }, 'Scan failed') },
+        { label: 'Default applications…', onSelect: () => openHandlersModal('') },
+        'divider',
+        { label: 'Clear all…', danger: true, disabled: busy || counts.total === 0, onSelect: confirmClearAll }
+      ]);
     });
 
-    scanFolderBtn.addEventListener('click', () => {
-      shell.runAction('/api/modules/locallink/scan', { method: 'POST' }, 'Scan failed');
-    });
-
-    clearAllBtn.addEventListener('click', () => {
+    function confirmClearAll() {
+      const unsaved = counts.ready + counts.expired;
       shell.openModal({
         action: 'clear-all',
-        title: 'Clear All Downloads',
-        desc: 'Are you sure you want to clear all downloaded files from disk and list?',
+        title: 'Clear all downloads?',
+        desc: (unsaved > 0
+          ? `${plural(unsaved, 'file has', 'files have')} changes that are not in Chemotion ELN; they will be lost. `
+          : '') + 'This deletes every downloaded file from this computer and empties the list.',
         showTextarea: false,
-        confirmText: 'Clear All',
+        confirmText: 'Clear all',
         onConfirm: async () => {
           try {
             const r = await shell.apiFetch('/api/modules/locallink/clear-all', { method: 'POST' });
@@ -524,11 +556,28 @@
           }
         }
       });
+    }
+
+    shell.addSettingsRow({
+      label: 'Default applications',
+      description: 'Open some file types with a program other than the system default.',
+      buttonText: 'Manage…',
+      onClick: () => openHandlersModal('')
     });
 
-    handlersBtn.addEventListener('click', () => openHandlersModal(''));
     handlersCloseBtn.addEventListener('click', () => {
       if (!handlersSaveBtn.disabled) closeHandlersModal();
+    });
+    // A path pasted with Windows "Copy as path" arrives in quotes: drop them.
+    handlerExecInput.addEventListener('paste', (e) => {
+      const text = e.clipboardData && e.clipboardData.getData('text');
+      if (!text) return;
+      const cleaned = unquotePath(text);
+      if (cleaned === text) return;
+      e.preventDefault();
+      const { selectionStart: start, selectionEnd: end, value } = handlerExecInput;
+      handlerExecInput.value = value.slice(0, start) + cleaned + value.slice(end);
+      handlerExecInput.setSelectionRange(start + cleaned.length, start + cleaned.length);
     });
     handlersModal.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.target === handlerExtInput || e.target === handlerExecInput || e.target === handlerArgsInput)) {
@@ -540,7 +589,7 @@
       if (handlersSaveBtn.disabled) return;
       clearHandlersError();
       const extension = handlerExtInput.value.trim();
-      const executable = handlerExecInput.value.trim();
+      const executable = unquotePath(handlerExecInput.value);
       const args = parseArgsString(handlerArgsInput.value);
 
       if (!extension) {
@@ -581,23 +630,24 @@
       }
     });
 
-    let expirationTimerStarted = false;
+    let clockTimerStarted = false;
 
     shell.registerModule({
       id: 'locallink',
       onInit: () => {
-        syncToolbarButtons();
+        syncToolbar();
         fetchDownloads();
-        if (!expirationTimerStarted) {
-          expirationTimerStarted = true;
+        if (!clockTimerStarted) {
+          clockTimerStarted = true;
+          // Time left and "Link expired" depend on the clock, not only on the server.
           setInterval(() => {
-            if (!document.hidden && shell.isModuleEnabled('locallink')) refreshExpirationBadges();
+            if (!document.hidden && shell.isModuleEnabled('locallink') && lastGroups.length > 0) render(lastGroups);
           }, 30000);
         }
       },
-      onStatus: () => syncToolbarButtons(),
+      onStatus: () => syncToolbar(),
       onRevision: () => fetchDownloads(),
-      onActivate: () => refreshExpirationBadges()
+      onActivate: () => { if (lastGroups.length > 0) render(lastGroups); }
     });
   });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -301,4 +301,28 @@ func TestCobraCLIRootAndModuleSubcommands(t *testing.T) {
 	if !strings.Contains(out.String(), "Auto-update checks disabled") {
 		t.Fatalf("unexpected update disable output: %q", out.String())
 	}
+
+	// register and unregister subcommands are wired on the Cobra root.
+	rootCmd := buildRoot()
+	for _, name := range []string{"register", "unregister"} {
+		found, _, err := rootCmd.Find([]string{name})
+		if err != nil || found == nil || found.Name() != name {
+			t.Fatalf("expected subcommand %q registered on root CLI, found=%v err=%v", name, found, err)
+		}
+	}
+}
+
+// Double-clicking chemdesktop.exe (parent explorer.exe) must start the app, not
+// trip Cobra's "This is a command line tool" mousetrap and exit silently.
+func TestRootCommandDisablesCobraMousetrap(t *testing.T) {
+	prev := cobra.MousetrapHelpText
+	t.Cleanup(func() { cobra.MousetrapHelpText = prev })
+	cobra.MousetrapHelpText = "This is a command line tool."
+
+	if _, err := NewRootCommand(HostConfig{Version: "0.1.0", Port: DefaultPort}, func(*Host) error { return nil }); err != nil {
+		t.Fatalf("NewRootCommand: %v", err)
+	}
+	if cobra.MousetrapHelpText != "" {
+		t.Fatalf("MousetrapHelpText = %q; a launch from Explorer would exit after 5 s", cobra.MousetrapHelpText)
+	}
 }

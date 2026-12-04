@@ -25,6 +25,7 @@
     const pairModal = document.getElementById('pair-modal');
     const pairOriginInput = document.getElementById('pair-origin-input');
     const pairNameInput = document.getElementById('pair-name-input');
+    const pairAccountInput = document.getElementById('pair-account-input');
     const pairTokenInput = document.getElementById('pair-token-input');
     const pairError = document.getElementById('pair-error');
     const pairCancelBtn = document.getElementById('pair-cancel-btn');
@@ -72,7 +73,9 @@
 
         const originEl = document.createElement('span');
         originEl.className = 'notif-profile-origin';
-        originEl.textContent = prof.lastError ? `${prof.origin} — ${prof.lastError}` : prof.origin;
+        // With several accounts on one ELN, the account tells the cards apart.
+        const where = prof.account ? `${prof.account} · ${prof.origin}` : prof.origin;
+        originEl.textContent = prof.lastError ? `${where} — ${prof.lastError}` : where;
         meta.appendChild(originEl);
 
         card.appendChild(meta);
@@ -251,6 +254,7 @@
       pairSaveBtn.disabled = false;
       pairOriginInput.value = '';
       pairNameInput.value = '';
+      if (pairAccountInput) pairAccountInput.value = '';
       pairTokenInput.value = '';
       pairModal.classList.remove('hidden');
       pairOriginInput.focus();
@@ -295,6 +299,7 @@
         clearPairError();
         const origin = pairOriginInput.value.trim();
         const name = pairNameInput.value.trim();
+        const account = pairAccountInput ? pairAccountInput.value.trim() : '';
         const token = pairTokenInput.value.trim();
         if (!origin) {
           showPairError('ELN origin URL is required');
@@ -312,7 +317,7 @@
           const r = await shell.apiFetch('/api/modules/notifications/pair', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ origin, name, token })
+            body: JSON.stringify({ origin, name, account, token })
           });
           if (!r.ok) {
             showPairError((await r.text()).trim() || 'Pairing failed');

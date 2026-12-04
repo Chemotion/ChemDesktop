@@ -51,6 +51,9 @@ func FormatBytes(bytes int64) string {
 		val /= scale
 		orderIndex++
 	}
+	if orderIndex == 0 {
+		return fmt.Sprintf("%d B", bytes) // whole bytes: "16 B", not "16.00 B"
+	}
 	return fmt.Sprintf("%.2f %s", val, orders[orderIndex])
 }
 

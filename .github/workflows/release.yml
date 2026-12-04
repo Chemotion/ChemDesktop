@@ -9,7 +9,7 @@ on:
       version:
         description: 'Version number for release (without leading v)'
         required: true
-        default: '0.1.0'
+        default: '0.2.0'
       allow_unsigned:
         description: 'Allow publishing unsigned v1.0.0+ release (ignored for pre-1.0 versions, which always publish)'
         required: false
@@ -27,6 +27,18 @@ jobs:
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
       is_major_stable: ${{ steps.meta.outputs.is_major_stable }}
     steps:
+      - name: Checkout repository (full history for main ancestry check)
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Enforce releases only from main
+        run: |
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
+            echo "Error: releases are only allowed from commits on main (commit ${GITHUB_SHA} is not on origin/main)." >&2
+            exit 1
+          fi
+
       - name: Determine version and signing policy
         id: meta
         env:
@@ -69,10 +81,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
 
@@ -86,7 +98,7 @@ jobs:
         run: go test -race ./...
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '26'
 
@@ -145,12 +157,25 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+
+      - name: Generate Windows PE resources (.syso)
+        if: matrix.goos == 'windows'
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          CORE_VER="${RELEASE_VERSION#v}"
+          CORE_VER="${CORE_VER%%[-+]*}"
+          IFS='.' read -r _maj _min _pat _ <<< "${CORE_VER}.0.0"
+          PE_VER="${_maj:-0}.${_min:-0}.${_pat:-0}.0"
+          env -u GOOS -u GOARCH go run github.com/tc-hib/go-winres@v0.3.3 make \
+            --in winres/winres.json --out rsrc --arch "${{ matrix.goarch }}" \
+            --product-version "${PE_VER}" --file-version "${PE_VER}"
 
       - name: Build binary
         env:
@@ -187,7 +212,7 @@ jobs:
       - name: Upload unsigned Windows staging artifact (for SignPath)
         if: matrix.goos == 'windows' && vars.SIGNPATH_ENABLED == 'true'
         id: upload_unsigned_windows
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: unsigned-windows-${{ matrix.goarch }}
           path: dist/
@@ -269,7 +294,7 @@ jobs:
           subject-path: 'dist/*'
 
       - name: Upload release artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: chemdesktop-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/
@@ -282,10 +307,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           pattern: chemdesktop-*
           path: dist

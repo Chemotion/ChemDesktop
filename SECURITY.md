@@ -4,7 +4,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| `0.1.x` | Yes (Pre-1.0 testing releases) |
+| `0.2.x` | Yes (Pre-1.0 testing release) |
+| `0.1.x` | No (please update to 0.2) |
 | `1.x`   | Future stable release line |
 
 ## Reporting a Vulnerability
@@ -28,7 +29,7 @@ Free code signing provided by SignPath.io, certificate by SignPath Foundation.
 ### Build Provenance & Pre-1.0 Releases
 
 - Official release artifacts are built exclusively inside GitHub Actions from protected branches and release tags (`v*`), accompanied by `SHA256SUMS.txt` and SLSA Build Provenance attestations (`actions/attest@v4`).
-- Pre-`1.0.0` testing releases (`v0.x.y`, including `v0.1.0`) may be published with unsigned Windows/macOS installers for early testing while Windows Authenticode onboarding completes. Stable major releases (`v1.0.0+`) require signed release artifacts unless explicitly overridden for emergency testing.
+- Pre-`1.0.0` testing releases (`v0.x.y`, such as `v0.2.0`) may be published with unsigned Windows/macOS installers for early testing while Windows Authenticode onboarding completes. Stable major releases (`v1.0.0+`) require signed release artifacts unless explicitly overridden for emergency testing.
 
 ### Privacy & Network Policy
 

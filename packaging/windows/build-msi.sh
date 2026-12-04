@@ -4,6 +4,7 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 NFPM_VERSION="${NFPM_VERSION:-v2.49.0}"
+WINRES_VERSION="${WINRES_VERSION:-v0.3.3}"
 
 default_version() {
   local v
@@ -82,7 +83,14 @@ fi
 
 mkdir -p "${OUT_DIR}"
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "${TMP_DIR}"' EXIT
+GEN_SYSO=""
+cleanup() {
+  rm -rf "${TMP_DIR}"
+  if [[ -n "${GEN_SYSO}" ]]; then
+    rm -f "${GEN_SYSO}"
+  fi
+}
+trap cleanup EXIT
 
 run_nfpm() {
   if command -v nfpm >/dev/null 2>&1; then
@@ -94,18 +102,25 @@ run_nfpm() {
 
 cd "${REPO_ROOT}"
 
+CORE_VER="${VERSION#v}"
+CORE_VER="${CORE_VER%%[-+]*}"
+IFS='.' read -r _maj _min _pat _ <<< "${CORE_VER}.0.0"
+MSI_FILE_VERSION="${_maj:-0}.${_min:-0}.${_pat:-0}.0"
+
 BIN="${BINARY_PATH}"
 if [[ -z "${BIN}" ]]; then
+  if [[ ! -f "${REPO_ROOT}/rsrc_windows_${TARGET_ARCH}.syso" ]]; then
+    echo "==> Generating Windows PE resources (winres/${WINRES_VERSION}, arch ${TARGET_ARCH}, version ${MSI_FILE_VERSION})"
+    env -u GOOS -u GOARCH go run "github.com/tc-hib/go-winres@${WINRES_VERSION}" make \
+      --in winres/winres.json --out rsrc --arch "${TARGET_ARCH}" \
+      --product-version "${MSI_FILE_VERSION}" --file-version "${MSI_FILE_VERSION}"
+    GEN_SYSO="${REPO_ROOT}/rsrc_windows_${TARGET_ARCH}.syso"
+  fi
   BIN="${TMP_DIR}/chemdesktop-windows-${TARGET_ARCH}.exe"
   echo "==> Building static Windows binary (windows/${TARGET_ARCH}, version ${VERSION})"
   CGO_ENABLED=0 GOOS=windows GOARCH="${TARGET_ARCH}" \
     go build -trimpath -ldflags "-H=windowsgui -s -w -X main.appVersion=${VERSION}" -o "${BIN}" .
 fi
-
-CORE_VER="${VERSION#v}"
-CORE_VER="${CORE_VER%%[-+]*}"
-IFS='.' read -r _maj _min _pat _ <<< "${CORE_VER}.0.0"
-MSI_FILE_VERSION="${_maj:-0}.${_min:-0}.${_pat:-0}.0"
 
 MSI_OUT="${OUT_DIR}/chemdesktop_${VERSION}_${TARGET_ARCH}.msi"
 echo "==> Packaging ${MSI_OUT}"

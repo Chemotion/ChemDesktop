@@ -19,7 +19,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/Chemotion/ChemDesktop/core/client"
@@ -29,7 +28,7 @@ import (
 )
 
 const (
-	DefaultPort       = "41937"
+	DefaultPort       = config.DefaultPort
 	maxJSONBodyBytes  = 1 << 20
 	statusAutoClear   = 10 * time.Second
 	browserLaunchNote = "http:// or https:// URL required"
@@ -40,6 +39,7 @@ type HostConfig struct {
 	Version    string
 	Port       string
 	NoTray     bool
+	NoRegister bool
 	CACertFlag string
 	FrontendFS fs.FS
 	AssetsFS   fs.FS
@@ -228,6 +228,7 @@ type Host struct {
 	statusSeq       uint64
 	statusUpdatedAt time.Time
 	updateInfo      UpdateInfo
+	attention       map[string]string // SetAttention texts by key
 }
 
 // NewHost constructs a ChemDesktop Host runtime.
@@ -236,7 +237,7 @@ func NewHost(cfg HostConfig) *Host {
 		cfg.Port = DefaultPort
 	}
 	if strings.TrimSpace(cfg.Version) == "" {
-		cfg.Version = "0.1.0"
+		cfg.Version = "0.2.0"
 	}
 	return &Host{
 		cfg:      cfg,
@@ -253,8 +254,9 @@ func NewHost(cfg HostConfig) *Host {
 	}
 }
 
-func (h *Host) applyRuntimeOptions(noTray bool, caCertFlag, port string) {
+func (h *Host) applyRuntimeOptions(noTray, noRegister bool, caCertFlag, port string) {
 	h.cfg.NoTray = noTray
+	h.cfg.NoRegister = noRegister
 	if strings.TrimSpace(caCertFlag) != "" {
 		h.cfg.CACertFlag = strings.TrimSpace(caCertFlag)
 	}
@@ -318,7 +320,54 @@ func (h *Host) SetStatus(statusText string, progressPct float64, progressText st
 	h.isProcessing = isProcessing
 	h.statusUpdatedAt = time.Now()
 	h.statusSeq++
+	tooltip, alert := h.trayLookLocked()
 	h.stateMu.Unlock()
+	h.tray.SetLook(tooltip, alert)
+}
+
+func (h *Host) SetAttention(key, text string) {
+	text = strings.TrimSpace(text)
+	h.stateMu.Lock()
+	if text == "" {
+		delete(h.attention, key)
+	} else {
+		if h.attention == nil {
+			h.attention = make(map[string]string)
+		}
+		h.attention[key] = text
+	}
+	tooltip, alert := h.trayLookLocked()
+	h.stateMu.Unlock()
+	h.tray.SetLook(tooltip, alert)
+}
+
+// trayTooltipMax keeps the tooltip inside the Windows limit (127 UTF-16 units).
+const trayTooltipMax = 120
+
+// trayLookLocked builds the tray tooltip (the running task, then every attention
+// text, sorted by key) and reports whether the icon should show the alert dot.
+func (h *Host) trayLookLocked() (string, bool) {
+	lines := []string{"ChemDesktop"}
+	if h.isProcessing && strings.TrimSpace(h.statusText) != "" {
+		line := strings.TrimSpace(h.statusText)
+		if h.progressPct > 0 && h.progressPct < 100 {
+			line += fmt.Sprintf(" (%.0f%%)", h.progressPct)
+		}
+		lines = append(lines, line)
+	}
+	keys := make([]string, 0, len(h.attention))
+	for k := range h.attention {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		lines = append(lines, h.attention[k])
+	}
+	tip := []rune(strings.Join(lines, "\n"))
+	if len(tip) > trayTooltipMax {
+		tip = append(tip[:trayTooltipMax-1], '…')
+	}
+	return string(tip), len(keys) > 0
 }
 
 func (h *Host) MarkUpdated() {
@@ -363,10 +412,6 @@ func (h *Host) setUpdateInfo(info UpdateInfo) {
 	h.stateMu.Lock()
 	h.updateInfo = info
 	h.stateMu.Unlock()
-}
-
-func (h *Host) UpdateTrayItem(id, title string, visible bool) {
-	h.tray.UpdateItem(id, title, visible)
 }
 
 func (h *Host) OpenBrowserURL(rawURL string) error {
@@ -415,7 +460,7 @@ func (h *Host) RegisterModule(mod Module) error {
 	}
 	h.modules[id] = mod
 	h.moduleOrder = append(h.moduleOrder, id)
-	h.enabled[id] = config.IsModuleEnabled(id)
+	h.enabled[id] = config.ModuleEnabledOr(id, moduleEnabledByDefault(mod))
 	return nil
 }
 
@@ -599,6 +644,7 @@ func (h *Host) handleCoreStatus(w http.ResponseWriter, r *http.Request) {
 		"version":      snap.AppVersion,
 		"appVersion":   snap.AppVersion,
 		"theme":        config.LoadCurrentTheme(),
+		"themeMode":    config.LoadThemeMode(),
 		"statusText":   snap.StatusText,
 		"progressPct":  snap.ProgressPct,
 		"progressText": snap.ProgressText,
@@ -616,16 +662,25 @@ func (h *Host) handleCoreTheme(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]bool{"isDark": config.LoadCurrentTheme()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"isDark": config.LoadCurrentTheme(), "mode": config.LoadThemeMode()})
 	case http.MethodPost:
+		// {"mode": "dark"|"light"|"system"}; the older {"isDark": bool} still works.
 		var body struct {
-			IsDark bool `json:"isDark"`
+			IsDark *bool  `json:"isDark"`
+			Mode   string `json:"mode"`
 		}
 		if err := DecodeJSONBody(r, &body, false); err != nil {
 			http.Error(w, "Bad request", http.StatusBadRequest)
 			return
 		}
-		config.SaveCurrentTheme(body.IsDark)
+		mode := body.Mode
+		if mode == "" && body.IsDark != nil {
+			mode = map[bool]string{true: config.ThemeDark, false: config.ThemeLight}[*body.IsDark]
+		}
+		if err := config.SaveThemeMode(mode); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	default:
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
@@ -754,6 +809,14 @@ func (h *Host) Run(ctx context.Context, initialDeepLink string) int {
 		fmt.Printf("Warning: failed to initialize persistent log file: %v\n", logErr)
 	}
 
+	if !h.cfg.NoRegister {
+		if regSt, regErr := EnsureProtocolRegistered("", false); regErr != nil {
+			log.Printf("protocol registration warning: %v", regErr)
+		} else if regSt.Action == "registered" || regSt.Action == "skipped_existing_other" {
+			log.Printf("protocol %s://: %s (%s)", regSt.Scheme, regSt.Action, regSt.Message)
+		}
+	}
+
 	h.setUpdateInfo(LoadCachedUpdateInfo(h.cfg.Version))
 
 	exeDir := ""
@@ -863,6 +926,9 @@ func (h *Host) Run(ctx context.Context, initialDeepLink string) int {
 	}()
 
 	log.Printf("ChemDesktop %s is running at %s", h.cfg.Version, h.baseURL)
+	// Console only, never the log file: the token is for typing into the login
+	// screen (e.g. after reopening a tab), and log files end up in bug reports.
+	fmt.Fprintf(os.Stderr, "Access token for the login screen: %s (also saved in %s)\n", h.auth.PairingToken(), h.auth.tokenFile)
 
 	go func() {
 		_ = OpenBrowserURL(h.auth.DashboardURL(h.baseURL))
@@ -873,7 +939,6 @@ func (h *Host) Run(ctx context.Context, initialDeepLink string) int {
 		}
 	}()
 
-	var reloadRequested atomic.Bool
 	if ShouldDisableTray(h.cfg.NoTray, runtime.GOOS, os.Getenv) {
 		if !h.cfg.NoTray && runtime.GOOS == "linux" && os.Getenv("CHEMDESKTOP_NO_TRAY") == "" {
 			log.Println("System tray disabled: no active desktop session detected (running headless).")
@@ -893,20 +958,22 @@ func (h *Host) Run(ctx context.Context, initialDeepLink string) int {
 			modActs = append(modActs, mod.TrayActions()...)
 		}
 
-		runTray(runCtx, TrayConfig{
-			AssetsFS:   h.cfg.AssetsFS,
-			ModuleActs: modActs,
-			OpenApp: func() {
-				_ = OpenBrowserURL(h.auth.DashboardURL(h.baseURL))
-			},
-			ReloadApp: func() {
-				reloadRequested.Store(true)
-				cancel()
-			},
-			ExitApp: func() {
-				cancel()
-			},
-		}, h.tray)
+		trayHostReady := waitForTrayHost(runCtx, func() {
+			log.Println("No system tray host found (org.kde.StatusNotifierWatcher is not on the session bus, as on WSL or GNOME without the AppIndicator extension). " +
+				"ChemDesktop keeps running without a tray icon and adds one if a tray host appears. Quit with Ctrl+C; set CHEMDESKTOP_NO_TRAY=1 or pass --no-tray to skip the tray.")
+		})
+		if trayHostReady {
+			runTray(runCtx, TrayConfig{
+				AssetsFS:   h.cfg.AssetsFS,
+				ModuleActs: modActs,
+				OpenApp: func() {
+					_ = OpenBrowserURL(h.auth.DashboardURL(h.baseURL))
+				},
+				ExitApp: func() {
+					cancel()
+				},
+			}, h.tray)
+		}
 	}
 
 	cancel()
@@ -922,14 +989,6 @@ func (h *Host) Run(ctx context.Context, initialDeepLink string) int {
 	auth.Cleanup()
 	if logCloser != nil {
 		_ = logCloser.Close()
-	}
-
-	if reloadRequested.Load() {
-		if exePath, exeErr := os.Executable(); exeErr == nil {
-			if startErr := exec.Command(exePath).Start(); startErr != nil {
-				fmt.Printf("Failed to reload ChemDesktop: %v\n", startErr)
-			}
-		}
 	}
 	return 0
 }

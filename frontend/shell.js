@@ -5,6 +5,7 @@
 
   const {
     extractTokenFromSearch,
+    normalizeAccessToken,
     computeVersionPillState,
     parseModuleHash
   } = root.ChemDesktopHelpers;
@@ -21,18 +22,61 @@
   let clientStatusExpiresAt = 0;
   let clientStatusBaseSeq = null;
   let isServerProcessing = false;
-  let latestAppVersion = '0.1.0';
+  let latestAppVersion = '0.2.0';
   let latestUpdateInfo = null;
   let currentReleaseUrl = '';
   let currentUpdateDisabled = false;
   let activeModalAction = null;
   let customModalHandler = null;
 
-  function apiFetch(url, options = {}) {
+  // Set once the server rejects this page's session (401/429), e.g. after ChemDesktop
+  // restarted and this tab still holds the previous run's cookie. Until the user logs
+  // in again through the login gate, the page stops calling the API instead of polling
+  // with dead credentials (which would only feed the server's auth lockout).
+  let sessionLost = false;
+  let onSessionLost = () => {};
+  const SESSION_LOST_STATUSES = new Set([401, 429]);
+  const AUTH_EXCHANGE_URL = '/api/core/auth/exchange';
+
+  async function apiFetch(url, options = {}) {
+    if (sessionLost && url !== AUTH_EXCHANGE_URL) {
+      return new Response('Not logged in', { status: 401 });
+    }
     const opts = Object.assign({}, options);
     const headers = Object.assign({ 'X-Requested-With': 'ChemDesktop' }, opts.headers || {});
     opts.headers = headers;
-    return fetch(url, opts);
+    const resp = await fetch(url, opts);
+    if (url !== AUTH_EXCHANGE_URL && SESSION_LOST_STATUSES.has(resp.status) && !sessionLost) {
+      sessionLost = true;
+      onSessionLost(resp.status === 429 ? retryAfterSeconds(resp) : 0);
+    }
+    return resp;
+  }
+
+  function retryAfterSeconds(resp) {
+    return Number(resp.headers.get('Retry-After')) || 30;
+  }
+
+  // Exchanges an access token for the session cookie. Returns 'ok', 'invalid',
+  // 'locked' (with retryAfter seconds) or 'offline'.
+  async function exchangeToken(rawToken) {
+    try {
+      const resp = await apiFetch(AUTH_EXCHANGE_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: rawToken })
+      });
+      if (resp.ok) {
+        sessionLost = false;
+        return { result: 'ok' };
+      }
+      if (resp.status === 429) {
+        return { result: 'locked', retryAfter: retryAfterSeconds(resp) };
+      }
+      return { result: 'invalid' };
+    } catch {
+      return { result: 'offline' };
+    }
   }
 
   function svgEl(tag, attrs = {}) {
@@ -53,7 +97,14 @@
       'stroke-linejoin': 'round'
     });
 
-    if (iconType === 'folder') {
+    if (iconType === 'chevron') {
+      svg.appendChild(svgEl('polyline', { points: '9 6 15 12 9 18' }));
+    } else if (iconType === 'server') {
+      svg.appendChild(svgEl('rect', { x: '2', y: '3', width: '20', height: '8', rx: '2', ry: '2' }));
+      svg.appendChild(svgEl('rect', { x: '2', y: '13', width: '20', height: '8', rx: '2', ry: '2' }));
+      svg.appendChild(svgEl('line', { x1: '6', y1: '7', x2: '6.01', y2: '7' }));
+      svg.appendChild(svgEl('line', { x1: '6', y1: '17', x2: '6.01', y2: '17' }));
+    } else if (iconType === 'folder') {
       svg.appendChild(svgEl('path', { d: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z' }));
     } else if (iconType === 'folder-open') {
       svg.appendChild(svgEl('path', { d: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z' }));
@@ -224,6 +275,13 @@
       if (tab) tab.classList.toggle('hidden', !isModuleEnabled(m.id));
     });
 
+    // A tab bar with a single tab is noise: show it only when there is a choice.
+    const nav = document.querySelector('.module-nav');
+    if (nav) {
+      const visibleTabs = nav.querySelectorAll('.module-tab:not(.hidden)').length;
+      nav.classList.toggle('hidden', visibleTabs <= 1);
+    }
+
     if (!hashAppliedOnBoot) {
       hashAppliedOnBoot = true;
       const hashMod = parseModuleHash(window.location.hash);
@@ -240,9 +298,105 @@
     }
   }
 
+  // showMenu opens the shared pop-up menu at (x, y) with items
+  // [{ label, onSelect, danger, disabled, title }] and the string 'divider'.
+  // A click outside, Escape, or choosing an item closes it.
+  function showMenu(x, y, items) {
+    const menu = document.getElementById('context-menu');
+    if (!menu) return;
+    const fragment = document.createDocumentFragment();
+    (items || []).forEach(item => {
+      if (item === 'divider') {
+        const d = document.createElement('div');
+        d.className = 'menu-divider';
+        fragment.appendChild(d);
+        return;
+      }
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'menu-item' + (item.danger ? ' danger' : '');
+      el.setAttribute('role', 'menuitem');
+      el.textContent = item.label;
+      if (item.title) el.title = item.title;
+      el.disabled = Boolean(item.disabled);
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        hideMenu();
+        if (!item.disabled && typeof item.onSelect === 'function') item.onSelect();
+      });
+      fragment.appendChild(el);
+    });
+    menu.replaceChildren(fragment);
+    menu.style.left = x + 'px';
+    menu.style.top = y + 'px';
+    menu.classList.remove('hidden');
+    const rect = menu.getBoundingClientRect();
+    const margin = 8;
+    const maxX = Math.max(margin, window.innerWidth - rect.width - margin);
+    const maxY = Math.max(margin, window.innerHeight - rect.height - margin);
+    menu.style.left = Math.max(margin, Math.min(x, maxX)) + 'px';
+    menu.style.top = Math.max(margin, Math.min(y, maxY)) + 'px';
+    const first = menu.querySelector('.menu-item:not(:disabled)');
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  // showMenuBelow opens the menu under anchor, right-aligned with it.
+  function showMenuBelow(anchor, items) {
+    const rect = anchor.getBoundingClientRect();
+    showMenu(rect.right, rect.bottom + 6, items);
+    const menu = document.getElementById('context-menu');
+    if (menu) {
+      const w = menu.getBoundingClientRect().width;
+      menu.style.left = Math.max(8, rect.right - w) + 'px';
+    }
+  }
+
+  function hideMenu() {
+    const menu = document.getElementById('context-menu');
+    if (menu) menu.classList.add('hidden');
+  }
+
+  // addSettingsRow lets a module add a row to the Settings dialog: a label, a
+  // short description and a button. Returns the button.
+  function addSettingsRow({ label, description, buttonText, onClick }) {
+    const host = document.getElementById('settings-sections');
+    if (!host) return null;
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    const text = document.createElement('div');
+    text.className = 'settings-text';
+    const l = document.createElement('span');
+    l.className = 'settings-label';
+    l.textContent = label;
+    text.appendChild(l);
+    if (description) {
+      const d = document.createElement('span');
+      d.className = 'settings-description';
+      d.textContent = description;
+      text.appendChild(d);
+    }
+    row.appendChild(text);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-secondary';
+    btn.textContent = buttonText;
+    btn.addEventListener('click', () => {
+      const modal = document.getElementById('settings-modal');
+      if (modal) modal.classList.add('hidden');
+      onClick();
+    });
+    row.appendChild(btn);
+    host.appendChild(row);
+    return btn;
+  }
+
   const shellAPI = {
     apiFetch,
     createSvg,
+    showMenu,
+    showMenuBelow,
+    hideMenu,
+    addSettingsRow,
     registerModule,
     isModuleEnabled,
     switchTab,
@@ -258,9 +412,19 @@
   root.ChemDesktopShell = shellAPI;
 
   document.addEventListener('DOMContentLoaded', () => {
-    const themeBtn = document.getElementById('theme-btn');
+    const themeChoice = document.getElementById('theme-choice');
+    const appFooter = document.getElementById('app-footer');
     const exportBtn = document.getElementById('export-btn');
     const importBtn = document.getElementById('import-btn');
+    const settingsBtn = document.getElementById('settings-btn');
+    const settingsModal = document.getElementById('settings-modal');
+    const settingsFeedback = document.getElementById('settings-feedback');
+    const settingsCloseBtn = document.getElementById('settings-close-btn');
+    const loginGate = document.getElementById('login-gate');
+    const loginGateForm = document.getElementById('login-gate-form');
+    const loginGateInput = document.getElementById('login-gate-input');
+    const loginGateError = document.getElementById('login-gate-error');
+    const loginGateSubmit = document.getElementById('login-gate-submit');
     const headerBrand = document.querySelector('.header-left');
 
     const progressBarContainer = document.getElementById('progress-bar-container');
@@ -287,11 +451,39 @@
     const updateCheckBtn = document.getElementById('update-check-btn');
     const updateCloseBtn = document.getElementById('update-close-btn');
 
+    // Theme: "light", "dark" or "system" (follow the OS, live).
+    const prefersLight = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+    let themeMode = 'system';
+    function applyTheme(mode) {
+      themeMode = ['light', 'dark', 'system'].includes(mode) ? mode : 'system';
+      const light = themeMode === 'light' || (themeMode === 'system' && Boolean(prefersLight && prefersLight.matches));
+      document.body.classList.toggle('light', light);
+      if (themeChoice) {
+        themeChoice.querySelectorAll('[data-theme-mode]').forEach(b => {
+          b.setAttribute('aria-checked', String(b.dataset.themeMode === themeMode));
+        });
+      }
+    }
+    if (prefersLight && typeof prefersLight.addEventListener === 'function') {
+      prefersLight.addEventListener('change', () => { if (themeMode === 'system') applyTheme('system'); });
+    }
+    applyTheme('system'); // until the first status arrives: no light/dark flash
+
+    // The footer shows only while there is something to say: a running task, or
+    // a message other than the idle "Ready".
+    function syncFooter() {
+      if (!appFooter) return;
+      const text = (statusMessage.textContent || '').trim();
+      const busy = !progressBarContainer.classList.contains('hidden');
+      appFooter.classList.toggle('hidden', !busy && (text === '' || text === 'Ready'));
+    }
+
     function setClientStatus(msg) {
       clientStatusText = msg;
       clientStatusExpiresAt = Date.now() + 10000;
       clientStatusBaseSeq = lastServerStatusSeq;
       statusMessage.textContent = msg;
+      syncFooter();
     }
 
     async function runAction(url, options = { method: 'POST' }, fallbackMsg = 'Request failed') {
@@ -388,7 +580,7 @@
       renderVersionPill(latestAppVersion, latestUpdateInfo);
       applyModuleAvailability(data.modules);
 
-      document.body.classList.toggle('light', !data.theme);
+      applyTheme(data.themeMode || (data.theme ? 'dark' : 'light'));
 
       isServerProcessing = Boolean(data.isProcessing);
 
@@ -414,6 +606,7 @@
       } else {
         progressBarContainer.classList.add('hidden');
       }
+      syncFooter();
 
       const revisionChanged = typeof data.revision === 'number' && data.revision !== lastRevision;
       if (revisionChanged) {
@@ -445,13 +638,12 @@
         .catch(err => {
           clientStatusText = '';
           clientStatusExpiresAt = 0;
-          if (err && err.status === 401) {
-            statusMessage.textContent = 'Session expired — reopen from ChemDesktop tray';
-          } else if (err && err.status === 429) {
-            statusMessage.textContent = 'Too many auth attempts — please wait';
+          if (err && (err.status === 401 || err.status === 429)) {
+            statusMessage.textContent = 'Not logged in';
           } else {
-            statusMessage.textContent = 'Server Disconnected';
+            statusMessage.textContent = 'ChemDesktop is not reachable. Is it still running?';
           }
+          syncFooter();
         });
     }
 
@@ -475,15 +667,58 @@
       }
     });
 
-    if (themeBtn) {
-      themeBtn.addEventListener('click', async () => {
-        const isDarkNow = !document.body.classList.contains('light');
+    if (themeChoice) {
+      themeChoice.addEventListener('click', async (e) => {
+        const btn = e.target.closest('[data-theme-mode]');
+        if (!btn) return;
+        const mode = btn.dataset.themeMode;
+        applyTheme(mode); // at once; the server confirms on the next status poll
         const ok = await runAction('/api/core/theme', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ isDark: !isDarkNow })
+          body: JSON.stringify({ mode })
         }, 'Failed to update theme');
         if (ok) pollStatus();
+      });
+    }
+
+    function setSettingsFeedback(msg) {
+      if (!settingsFeedback) return;
+      settingsFeedback.textContent = msg || '';
+      settingsFeedback.classList.toggle('hidden', !msg);
+    }
+
+    function openSettingsModal() {
+      if (!settingsModal) return;
+      setSettingsFeedback('');
+      settingsModal.classList.remove('hidden');
+      const current = themeChoice && themeChoice.querySelector('[aria-checked="true"]');
+      if (current) current.focus(); else if (exportBtn) exportBtn.focus();
+    }
+
+    function closeSettingsModal() {
+      if (!settingsModal) return;
+      setSettingsFeedback('');
+      settingsModal.classList.add('hidden');
+    }
+
+    document.addEventListener('click', (e) => {
+      const menu = document.getElementById('context-menu');
+      if (menu && !menu.contains(e.target)) hideMenu();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') hideMenu();
+    });
+    window.addEventListener('blur', hideMenu);
+
+    if (settingsBtn) settingsBtn.addEventListener('click', openSettingsModal);
+    if (settingsCloseBtn) settingsCloseBtn.addEventListener('click', closeSettingsModal);
+    if (settingsModal) {
+      settingsModal.addEventListener('click', (e) => {
+        if (e.target === settingsModal) closeSettingsModal();
+      });
+      settingsModal.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeSettingsModal();
       });
     }
 
@@ -495,11 +730,13 @@
           if (!r.ok) {
             const errText = (await r.text()).trim();
             setClientStatus(errText || 'Failed to export settings');
+            setSettingsFeedback(errText || 'Failed to export settings');
             return;
           }
           jsonText = JSON.stringify(await r.json(), null, 2);
         } catch {
           setClientStatus('Failed to export settings');
+          setSettingsFeedback('Failed to export settings');
           return;
         }
 
@@ -507,12 +744,14 @@
           if (navigator.clipboard && navigator.clipboard.writeText) {
             await navigator.clipboard.writeText(jsonText);
             setClientStatus('Portable settings copied to clipboard');
+            setSettingsFeedback('Settings copied to clipboard. Use Paste Settings on the other machine.');
             return;
           }
         } catch {
           // Fallback to modal below.
         }
 
+        closeSettingsModal();
         openModal({
           action: 'export-fallback',
           title: 'Copy Settings (JSON)',
@@ -536,6 +775,7 @@
           // Allow manual paste.
         }
 
+        closeSettingsModal();
         openModal({
           action: 'import-settings',
           title: 'Import Settings (JSON)',
@@ -712,23 +952,213 @@
       });
     }
 
+    // Login gate: shown whenever the server rejects this tab's session.
+    function showLoginGateError(msg) {
+      loginGateError.textContent = msg;
+      loginGateError.classList.toggle('hidden', !msg);
+    }
+
+    function syncLoginGateSubmit() {
+      loginGateSubmit.disabled = !normalizeAccessToken(loginGateInput.value);
+    }
+
+    // Where session.token lives (os.UserConfigDir()/ChemDesktop), for this OS.
+    const tokenDirEl = document.getElementById('login-gate-token-dir');
+    if (tokenDirEl) {
+      const platform = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '').toLowerCase();
+      if (platform.startsWith('win')) tokenDirEl.textContent = '%APPDATA%\\ChemDesktop';
+      else if (platform.startsWith('mac')) tokenDirEl.textContent = '~/Library/Application Support/ChemDesktop';
+      else tokenDirEl.textContent = '~/.config/ChemDesktop';
+    }
+
+    function openLoginGate() {
+      // Already open: keep what the user has typed so far.
+      if (!loginGate.classList.contains('hidden')) return;
+      // Close every other dialog: the gate replaces them until the user logs in.
+      document.querySelectorAll('.modal-container').forEach(el => {
+        if (el !== loginGate) el.classList.add('hidden');
+      });
+      showLoginGateError('');
+      loginGateInput.value = '';
+      syncLoginGateSubmit();
+      loginGate.classList.remove('hidden');
+      loginGateInput.focus();
+    }
+
+    function closeLoginGate() {
+      loginGate.classList.add('hidden');
+      loginGateInput.value = '';
+      showLoginGateError('');
+    }
+
+    let lockTimer = null;
+    function lockLoginGate(seconds) {
+      clearInterval(lockTimer);
+      let remaining = Math.max(1, Math.ceil(seconds));
+      loginGateInput.disabled = true;
+      loginGateSubmit.disabled = true;
+      const tick = () => {
+        if (remaining <= 0) {
+          clearInterval(lockTimer);
+          loginGateInput.disabled = false;
+          showLoginGateError('');
+          syncLoginGateSubmit();
+          loginGateInput.focus();
+          return;
+        }
+        showLoginGateError(`Too many failed logins from this computer, so logging in is paused for ${remaining} s. ` +
+          'If another ChemDesktop tab is open from before a restart, close it.');
+        remaining -= 1;
+      };
+      tick();
+      lockTimer = setInterval(tick, 1000);
+    }
+
+    async function afterLogin() {
+      closeLoginGate();
+      await pollStatus();
+      for (const mod of registeredModules.values()) {
+        if (isModuleEnabled(mod.id) && typeof mod.onRevision === 'function') {
+          mod.onRevision();
+        }
+      }
+    }
+
+    // Spaces instead of dashes are the natural typing mistake: fix them as the user types.
+    loginGateInput.addEventListener('input', () => {
+      const pos = loginGateInput.selectionStart;
+      loginGateInput.value = loginGateInput.value.replace(/[ _]/g, '-');
+      loginGateInput.setSelectionRange(pos, pos);
+      showLoginGateError('');
+      syncLoginGateSubmit();
+    });
+
+    loginGateForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const token = normalizeAccessToken(loginGateInput.value);
+      if (!token || loginGateSubmit.disabled) return;
+      loginGateSubmit.disabled = true;
+      loginGateSubmit.textContent = 'Logging in…';
+      const { result, retryAfter } = await exchangeToken(token);
+      loginGateSubmit.textContent = 'Log In';
+      if (result === 'ok') {
+        announceLogin();
+        await afterLogin();
+        return;
+      }
+      syncLoginGateSubmit();
+      if (result === 'locked') {
+        lockLoginGate(retryAfter);
+      } else if (result === 'offline') {
+        showLoginGateError('ChemDesktop is not reachable. Is it still running?');
+      } else {
+        showLoginGateError('That token is not valid. It changes every time ChemDesktop starts.');
+        loginGateInput.select();
+      }
+    });
+
+    // All ChemDesktop tabs share one session cookie. A tab left open from before a
+    // restart (often reopened by the browser itself) shows the login gate, and
+    // would keep showing it after another tab, e.g. the one a double-click opens,
+    // has logged in. So a login is announced to the other tabs, and a tab showing
+    // the gate re-checks its session then, and when it gets focus again.
+    const sessionChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('chemdesktop-session') : null;
+
+    function announceLogin() {
+      if (sessionChannel) sessionChannel.postMessage('logged-in');
+    }
+
+    // A re-check from a tab whose cookie really is stale counts as a failed login,
+    // and the server's budget (10 a minute) is shared by every tab on 127.0.0.1.
+    // So all ChemDesktop tabs together re-check at most once per
+    // RECHECK_MIN_INTERVAL_MS, using a timestamp shared through localStorage: at
+    // most 6 failures a minute however many stale tabs gain focus. A request
+    // inside the window is postponed to its end, not dropped. After a login
+    // announced by another tab the shared cookie is valid, so that re-check
+    // cannot fail and goes ahead at once.
+    const RECHECK_MIN_INTERVAL_MS = 10000;
+    const RECHECK_STORAGE_KEY = 'chemdesktop.lastRecheckAt';
+    let lastRecheckAt = 0; // fallback when localStorage is unavailable
+    let recheckTimer = null;
+
+    function sharedLastRecheckAt() {
+      try {
+        const v = Number(localStorage.getItem(RECHECK_STORAGE_KEY));
+        return Number.isFinite(v) ? Math.max(v, lastRecheckAt) : lastRecheckAt;
+      } catch {
+        return lastRecheckAt;
+      }
+    }
+
+    function markRecheck(now) {
+      lastRecheckAt = now;
+      try {
+        localStorage.setItem(RECHECK_STORAGE_KEY, String(now));
+      } catch {
+        // Private mode or storage disabled: this tab's own throttle still applies.
+      }
+    }
+
+    function requestRecheck(loginAnnounced = false) {
+      if (!sessionLost) return;
+      if (loginAnnounced) {
+        recheckSession(false);
+        return;
+      }
+      const wait = sharedLastRecheckAt() + RECHECK_MIN_INTERVAL_MS - Date.now();
+      if (wait <= 0) {
+        recheckSession(true);
+      } else if (!recheckTimer) {
+        recheckTimer = setTimeout(() => {
+          recheckTimer = null;
+          requestRecheck(); // another tab may have taken the slot meanwhile
+        }, wait);
+      }
+    }
+
+    let recheckInFlight = false;
+    async function recheckSession(counted) {
+      // Skip while logged in, while a check runs, and during a lockout countdown.
+      if (!sessionLost || recheckInFlight || loginGateInput.disabled) return;
+      recheckInFlight = true;
+      if (counted) markRecheck(Date.now());
+      sessionLost = false;
+      try {
+        // A 401 here sets sessionLost again and leaves the gate open.
+        const r = await apiFetch('/api/core/status');
+        if (r.ok) await afterLogin();
+      } catch {
+        sessionLost = true;
+      } finally {
+        recheckInFlight = false;
+      }
+    }
+
+    if (sessionChannel) {
+      sessionChannel.addEventListener('message', (e) => {
+        if (e.data === 'logged-in') requestRecheck(true);
+      });
+    }
+    window.addEventListener('focus', () => requestRecheck());
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) requestRecheck();
+    });
+
+    onSessionLost = (lockedForSeconds) => {
+      openLoginGate();
+      if (lockedForSeconds > 0) lockLoginGate(lockedForSeconds);
+    };
+
     async function bootstrap() {
       const token = extractTokenFromSearch(window.location.search);
       if (token) {
-        try {
-          const resp = await apiFetch('/api/core/auth/exchange', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token })
-          });
-          if (resp.ok) {
-            const cleanUrl = new URL(window.location.href);
-            cleanUrl.searchParams.delete('token');
-            window.history.replaceState({}, document.title, cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
-          }
-        } catch {
-          // Fall through; pollStatus reports session state.
-        }
+        // Remove the token from the address bar either way: it must not linger in
+        // history or bookmarks, and a stale one is useless after a restart.
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('token');
+        window.history.replaceState({}, document.title, cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+        const { result } = await exchangeToken(token);
+        if (result === 'ok') announceLogin();
       }
 
       await pollStatus();
@@ -740,7 +1170,7 @@
       }
 
       setInterval(() => {
-        if (!document.hidden) pollStatus();
+        if (!document.hidden && !sessionLost) pollStatus();
       }, 500);
 
       document.addEventListener('visibilitychange', () => {

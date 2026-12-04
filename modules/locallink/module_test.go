@@ -35,6 +35,7 @@ type mockHost struct {
 	revision    int64
 	notifs      []string
 	openedURLs  []string
+	attention   map[string]string
 }
 
 func newMockHost(t *testing.T) *mockHost {
@@ -86,7 +87,23 @@ func (m *mockHost) StatusSnapshot() core.StatusSnapshot {
 		AppVersion:   "0.1.0",
 	}
 }
-func (m *mockHost) UpdateTrayItem(string, string, bool) {}
+func (m *mockHost) SetAttention(key, text string) {
+	m.mu.Lock()
+	if m.attention == nil {
+		m.attention = make(map[string]string)
+	}
+	if text == "" {
+		delete(m.attention, key)
+	} else {
+		m.attention[key] = text
+	}
+	m.mu.Unlock()
+}
+func (m *mockHost) attentionFor(key string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.attention[key]
+}
 func (m *mockHost) OpenBrowserURL(rawURL string) error {
 	m.mu.Lock()
 	m.openedURLs = append(m.openedURLs, rawURL)

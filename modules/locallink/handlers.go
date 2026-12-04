@@ -134,11 +134,11 @@ func (m *Module) handleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !m.transferMu.TryLock() {
+	if !m.tryLockTransfer() {
 		http.Error(w, "Cannot delete file while a transfer is in progress", http.StatusConflict)
 		return
 	}
-	defer m.transferMu.Unlock()
+	defer m.unlockTransfer()
 
 	target, found, err := db.DeleteDownload(fileId)
 	if err != nil {
@@ -183,7 +183,7 @@ func (m *Module) handleUpload(w http.ResponseWriter, r *http.Request) {
 		hasFileId = true
 	}
 
-	if !m.transferMu.TryLock() {
+	if !m.tryLockTransfer() {
 		http.Error(w, "Another transfer is already in progress", http.StatusConflict)
 		return
 	}
@@ -192,7 +192,7 @@ func (m *Module) handleUpload(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer m.wg.Done()
 		title := m.runUploadLocked(role, fileId, hasFileId)
-		m.transferMu.Unlock()
+		m.unlockTransfer()
 		if title != "" {
 			m.host.Notify(title, "")
 		}
@@ -215,7 +215,7 @@ func (m *Module) handleUploadAll(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if !m.transferMu.TryLock() {
+	if !m.tryLockTransfer() {
 		http.Error(w, "Another transfer is already in progress", http.StatusConflict)
 		return
 	}
@@ -224,7 +224,7 @@ func (m *Module) handleUploadAll(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer m.wg.Done()
 		title := m.runUploadLocked(role, 0, false)
-		m.transferMu.Unlock()
+		m.unlockTransfer()
 		if title != "" {
 			m.host.Notify(title, "")
 		}
@@ -261,11 +261,11 @@ func (m *Module) handleClearAll(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !m.transferMu.TryLock() {
+	if !m.tryLockTransfer() {
 		http.Error(w, "Cannot clear downloads while a transfer is in progress", http.StatusConflict)
 		return
 	}
-	defer m.transferMu.Unlock()
+	defer m.unlockTransfer()
 
 	list, err := db.LoadDownloads()
 	if err != nil {

@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -144,7 +145,7 @@ func TestSessionAuthLockoutAndDecay(t *testing.T) {
 	current := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	sa.nowFn = func() time.Time { return current }
 
-	for i := 1; i < authLockoutThreshold; i++ {
+	for i := 1; i < authFailureThreshold; i++ {
 		req := httptest.NewRequest(http.MethodGet, "/api/ping", nil)
 		req.Host = "127.0.0.1:" + DefaultPort
 		req.RemoteAddr = "127.0.0.1:55555"
@@ -178,5 +179,175 @@ func TestSessionAuthLockoutAndDecay(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("valid token after lockout expiry: got %d, want 200", rec.Code)
+	}
+}
+
+// lockoutHarness drives SessionAuth through the full handler with a fake clock.
+type lockoutHarness struct {
+	t       *testing.T
+	sa      *SessionAuth
+	handler http.Handler
+	now     time.Time
+}
+
+func newLockoutHarness(t *testing.T) *lockoutHarness {
+	sa, handler, _ := setupTestAuthMux(t)
+	h := &lockoutHarness{t: t, sa: sa, handler: handler, now: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+	sa.nowFn = func() time.Time { return h.now }
+	return h
+}
+
+func (h *lockoutHarness) send(req *http.Request) int {
+	req.Host = "127.0.0.1:" + DefaultPort
+	req.RemoteAddr = "127.0.0.1:55555"
+	rec := httptest.NewRecorder()
+	h.handler.ServeHTTP(rec, req)
+	return rec.Code
+}
+
+func (h *lockoutHarness) bearer(token string) int {
+	req := httptest.NewRequest(http.MethodGet, "/api/ping", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	return h.send(req)
+}
+
+func (h *lockoutHarness) exchange(token string) int {
+	body, _ := json.Marshal(map[string]string{"token": token})
+	req := httptest.NewRequest(http.MethodPost, "/api/core/auth/exchange", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Requested-With", "ChemDesktop")
+	return h.send(req)
+}
+
+func (h *lockoutHarness) lockOut() {
+	h.t.Helper()
+	for i := 1; i < authFailureThreshold; i++ {
+		if code := h.bearer("wrong"); code != http.StatusUnauthorized {
+			h.t.Fatalf("failure %d: got %d, want 401", i, code)
+		}
+	}
+	if code := h.bearer("wrong"); code != http.StatusTooManyRequests {
+		h.t.Fatalf("failure %d: got %d, want 429", authFailureThreshold, code)
+	}
+}
+
+// Valid credentials are refused during a lockout too: otherwise 429 vs 200 would
+// tell a guesser which guess was right, at any rate.
+func TestSessionAuthLockoutAppliesToValidCredentials(t *testing.T) {
+	h := newLockoutHarness(t)
+	h.lockOut()
+
+	if code := h.bearer(h.sa.PairingToken()); code != http.StatusTooManyRequests {
+		t.Fatalf("valid bearer during lockout: got %d, want 429", code)
+	}
+	if code := h.exchange(h.sa.PairingToken()); code != http.StatusTooManyRequests {
+		t.Fatalf("valid exchange during lockout: got %d, want 429", code)
+	}
+
+	h.now = h.now.Add(authLockoutBase + time.Second)
+	if code := h.exchange(h.sa.PairingToken()); code != http.StatusOK {
+		t.Fatalf("valid exchange after the cooldown: got %d, want 200", code)
+	}
+}
+
+// Pacing guesses (9, pause, 9, ...) no longer dodges the lockout: the budget is
+// per minute, however the failures are spread.
+func TestSessionAuthLockoutCatchesPacedGuessing(t *testing.T) {
+	h := newLockoutHarness(t)
+	for i := 1; i <= authFailureThreshold; i++ {
+		code := h.bearer("wrong")
+		if i < authFailureThreshold && code != http.StatusUnauthorized {
+			t.Fatalf("guess %d: got %d, want 401", i, code)
+		}
+		if i == authFailureThreshold && code != http.StatusTooManyRequests {
+			t.Fatalf("guess %d (spread over %v): got %d, want 429", i, time.Duration(i-1)*5*time.Second, code)
+		}
+		h.now = h.now.Add(5 * time.Second)
+	}
+}
+
+// A stale tab from a previous run fails at most a few times a minute (the
+// frontend stops after its first 401), which never locks the user out.
+func TestSessionAuthStaleTabNeverLocksOut(t *testing.T) {
+	h := newLockoutHarness(t)
+	for i := 0; i < 60; i++ {
+		if code := h.bearer("previous-run-token"); code != http.StatusUnauthorized {
+			t.Fatalf("stale request %d: got %d, want 401", i, code)
+		}
+		h.now = h.now.Add(10 * time.Second) // 6 failures a minute
+	}
+	if code := h.exchange(h.sa.PairingToken()); code != http.StatusOK {
+		t.Fatalf("login after an hour of stale polling: got %d, want 200", code)
+	}
+}
+
+// Authenticated polling must not refill a guesser's budget; a real login does.
+func TestSessionAuthOnlyLoginClearsFailures(t *testing.T) {
+	h := newLockoutHarness(t)
+	for i := 1; i < authFailureThreshold; i++ {
+		h.bearer("wrong")
+	}
+	if code := h.bearer(h.sa.PairingToken()); code != http.StatusOK {
+		t.Fatalf("valid poll: got %d, want 200", code)
+	}
+	if code := h.bearer("wrong"); code != http.StatusTooManyRequests {
+		t.Fatalf("guess after a valid poll: got %d, want 429 (poll must not reset the budget)", code)
+	}
+
+	h = newLockoutHarness(t)
+	for i := 1; i < authFailureThreshold; i++ {
+		h.bearer("wrong")
+	}
+	if code := h.exchange(h.sa.PairingToken()); code != http.StatusOK {
+		t.Fatalf("login: got %d, want 200", code)
+	}
+	if code := h.bearer("wrong"); code != http.StatusUnauthorized {
+		t.Fatalf("typo after a login: got %d, want 401 (login clears the budget)", code)
+	}
+}
+
+// Each further lockout doubles the cooldown; an hour without one forgets that.
+func TestSessionAuthLockoutEscalatesAndIsForgotten(t *testing.T) {
+	h := newLockoutHarness(t)
+	for i, want := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute} {
+		h.lockOut()
+		h.now = h.now.Add(want - time.Second)
+		if code := h.bearer("wrong"); code != http.StatusTooManyRequests {
+			t.Fatalf("lockout %d: still locked just before %v? got %d, want 429", i+1, want, code)
+		}
+		h.now = h.now.Add(2 * time.Second)
+	}
+
+	h.now = h.now.Add(authLockoutMemory + time.Minute)
+	h.lockOut()
+	h.now = h.now.Add(authLockoutBase + time.Second)
+	if code := h.exchange(h.sa.PairingToken()); code != http.StatusOK {
+		t.Fatalf("after an hour without lockouts the cooldown should be back to %v; got %d", authLockoutBase, code)
+	}
+}
+
+// The console shows each successful browser login, and nothing for a failed one.
+func TestExchangeLogsSuccessfulLogin(t *testing.T) {
+	var buf bytes.Buffer
+	prevOut, prevFlags := log.Writer(), log.Flags()
+	log.SetOutput(&buf)
+	log.SetFlags(0)
+	t.Cleanup(func() { log.SetOutput(prevOut); log.SetFlags(prevFlags) })
+
+	h := newLockoutHarness(t)
+	if code := h.exchange("wrong-wrong-wrong-wrong"); code != http.StatusUnauthorized {
+		t.Fatalf("wrong token: got %d, want 401", code)
+	}
+	if strings.Contains(buf.String(), "Login successful") {
+		t.Fatalf("failed login was reported as successful: %q", buf.String())
+	}
+	if code := h.exchange(h.sa.PairingToken()); code != http.StatusOK {
+		t.Fatalf("valid token: got %d, want 200", code)
+	}
+	if !strings.Contains(buf.String(), "Login successful") {
+		t.Fatalf("console output %q lacks the login message", buf.String())
+	}
+	if strings.Contains(buf.String(), h.sa.PairingToken()) {
+		t.Fatal("login message must not contain the access token")
 	}
 }
