@@ -1069,33 +1069,59 @@
     }
 
     // A re-check from a tab whose cookie really is stale counts as a failed login,
-    // so each tab re-checks at most once per RECHECK_MIN_INTERVAL_MS: at most 6
-    // failures a minute, under the server's budget of 10, however often the tab
-    // gains focus. A request inside the window is postponed to its end, not
-    // dropped, so a login elsewhere is still picked up within 10 s.
+    // and the server's budget (10 a minute) is shared by every tab on 127.0.0.1.
+    // So all ChemDesktop tabs together re-check at most once per
+    // RECHECK_MIN_INTERVAL_MS, using a timestamp shared through localStorage: at
+    // most 6 failures a minute however many stale tabs gain focus. A request
+    // inside the window is postponed to its end, not dropped. After a login
+    // announced by another tab the shared cookie is valid, so that re-check
+    // cannot fail and goes ahead at once.
     const RECHECK_MIN_INTERVAL_MS = 10000;
-    let lastRecheckAt = 0;
+    const RECHECK_STORAGE_KEY = 'chemdesktop.lastRecheckAt';
+    let lastRecheckAt = 0; // fallback when localStorage is unavailable
     let recheckTimer = null;
 
-    function requestRecheck() {
+    function sharedLastRecheckAt() {
+      try {
+        const v = Number(localStorage.getItem(RECHECK_STORAGE_KEY));
+        return Number.isFinite(v) ? Math.max(v, lastRecheckAt) : lastRecheckAt;
+      } catch {
+        return lastRecheckAt;
+      }
+    }
+
+    function markRecheck(now) {
+      lastRecheckAt = now;
+      try {
+        localStorage.setItem(RECHECK_STORAGE_KEY, String(now));
+      } catch {
+        // Private mode or storage disabled: this tab's own throttle still applies.
+      }
+    }
+
+    function requestRecheck(loginAnnounced = false) {
       if (!sessionLost) return;
-      const wait = lastRecheckAt + RECHECK_MIN_INTERVAL_MS - Date.now();
+      if (loginAnnounced) {
+        recheckSession(false);
+        return;
+      }
+      const wait = sharedLastRecheckAt() + RECHECK_MIN_INTERVAL_MS - Date.now();
       if (wait <= 0) {
-        recheckSession();
+        recheckSession(true);
       } else if (!recheckTimer) {
         recheckTimer = setTimeout(() => {
           recheckTimer = null;
-          recheckSession();
+          requestRecheck(); // another tab may have taken the slot meanwhile
         }, wait);
       }
     }
 
     let recheckInFlight = false;
-    async function recheckSession() {
+    async function recheckSession(counted) {
       // Skip while logged in, while a check runs, and during a lockout countdown.
       if (!sessionLost || recheckInFlight || loginGateInput.disabled) return;
       recheckInFlight = true;
-      lastRecheckAt = Date.now();
+      if (counted) markRecheck(Date.now());
       sessionLost = false;
       try {
         // A 401 here sets sessionLost again and leaves the gate open.
@@ -1110,10 +1136,10 @@
 
     if (sessionChannel) {
       sessionChannel.addEventListener('message', (e) => {
-        if (e.data === 'logged-in') requestRecheck();
+        if (e.data === 'logged-in') requestRecheck(true);
       });
     }
-    window.addEventListener('focus', requestRecheck);
+    window.addEventListener('focus', () => requestRecheck());
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) requestRecheck();
     });
